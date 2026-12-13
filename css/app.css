@@ -88,7 +88,7 @@ dialog input { font: inherit; width: 100%; min-height: 44px; margin-top: .8rem; 
 .error { color: var(--danger); }
 .panel > p { margin: .5rem 0 0; }
 button:disabled { opacity: .5; cursor: default; }
-.crop { width: min(100%, 50vh); aspect-ratio: 1; margin: 0 auto; border-radius: 12px; overflow: hidden; cursor: grab; touch-action: none; }
+.crop { border: 1px solid var(--edge); width: min(100%, 50vh); aspect-ratio: 1; margin: 0 auto; border-radius: 12px; overflow: hidden; cursor: grab; touch-action: none; }
 .crop:active { cursor: grabbing; }
 .zoom { display: flex; align-items: center; gap: .8rem; margin-top: .8rem; font-weight: 600; }
 dialog .zoom input { flex: 1; margin: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }

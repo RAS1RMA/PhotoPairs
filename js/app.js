@@ -622,7 +622,13 @@ if ('serviceWorker' in navigator) {
     installed = true;
   });
   sw.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
-    const check = () => { if (!document.hidden) reg.update().catch(() => { /* offline: nächstes Mal */ }); };
+    let last = Date.now(); // beim Start prüft der Browser selbst
+    const check = () => {
+      if (document.hidden || Date.now() - last < 60 * 1000) return; // höchstens einmal pro Minute
+      last = Date.now();
+      reg.update().catch(() => { /* offline: nächstes Mal */ });
+    };
+    window.addEventListener('focus', check); // am Mac bleibt das Fenster sichtbar, auch wenn man woanders arbeitet
     document.addEventListener('visibilitychange', check);
     window.addEventListener('online', check);
     setInterval(check, 30 * 60 * 1000); // falls das Programm lange offen bleibt

@@ -1,7 +1,7 @@
 // Service Worker: Programmdateien zwischenspeichern, damit das Spiel offline startet.
 // Bei jeder neuen Version VERSION erhöhen. Fotos liegen nicht hier, sondern in der Datenbank.
 const PREFIX = 'photopairs-';
-const VERSION = `${PREFIX}v0.7.0`;
+const VERSION = `${PREFIX}v0.7.1`;
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/game.js', 'js/photos.js',

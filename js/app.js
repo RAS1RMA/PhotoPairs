@@ -1,4 +1,4 @@
-import { SIZES, shuffle, createGame, flip, resolveMiss, isOver, winners, bestGrid } from './game.js';
+import { MODES, shuffle, createGame, flip, resolveMiss, isOver, winners, bestGrid } from './game.js';
 import { MAX_ZOOM } from './merge.js';
 import * as store from './photos.js';
 import * as backup from './backup.js';
@@ -188,7 +188,7 @@ async function homeView(alive) {
       : h('section', { className: 'empty' },
         h('div', { className: 'fan', ariaHidden: 'true' }, h('span', { className: 'back' }), h('span', { className: 'back' })),
         h('h2', {}, 'Finde die Paare in deinen Fotos'),
-        h('p', {}, 'Lege eine Sammlung an und füge mindestens 6 Fotos hinzu. Es wird nichts ins Internet geladen, außer du schaltest den Dropbox-Abgleich ein.'),
+        h('p', {}, 'Lege eine Sammlung an und füge Fotos hinzu, am besten 6 oder mehr. Es wird nichts ins Internet geladen, außer du schaltest den Dropbox-Abgleich ein.'),
         h('div', { className: 'actions center' }, h('button', { onclick: create }, 'Erste Sammlung anlegen'), openBackupButton())));
 }
 
@@ -269,36 +269,57 @@ async function collectionView(alive, id) {
     h('footer', {}, photos.length > 0 && h('button', { className: 'quiet', onclick: () => saveBackup(id) }, 'Als Datei sichern'), h('button', { className: 'quiet', onclick: rename }, 'Umbenennen'), h('button', { className: 'quiet danger', onclick: remove }, 'Sammlung löschen')));
 }
 
+const bestKey = (group, size) => (group === 2 ? size : `${group}x${size}`); // Paare behalten ihre bisherigen Bestwerte
 function playPanel(id, available) {
-  if (available < SIZES[0]) {
-    return h('section', { className: 'panel' }, h('p', {}, `Noch ${count(SIZES[0] - available, 'Foto', 'Fotos')}, dann kannst du spielen.`));
+  const groups = Object.keys(MODES).map(Number);
+  const playable = groups.filter((g) => MODES[g].sizes[0] <= available);
+  if (!playable.length) {
+    const missing = Math.min(...groups.map((g) => MODES[g].sizes[0])) - available;
+    return h('section', { className: 'panel' }, h('p', {}, `Noch ${count(missing, 'Foto', 'Fotos')}, dann kannst du spielen.`));
   }
-  const last = read('last', { pairs: SIZES[0], players: 1 });
-  const possible = SIZES.filter((s) => s <= available);
-  const pairs = possible.includes(last.pairs) ? last.pairs : possible.at(-1);
+  const last = { group: 2, players: 1, ...read('last', {}) };
+  const sizes = { 2: last.pairs, ...last.sizes }; // zuletzt gewählte Anzahl je Spielart
   const choice = (legend, name, options, checked) => h('fieldset', {}, h('legend', {}, legend),
     h('div', { className: 'choices' }, options.map(([value, label, disabled]) => h('label', {},
       h('input', { type: 'radio', name, value, checked: value === checked, disabled: Boolean(disabled) }), h('span', {}, label)))));
+  const sizeChoice = (group) => {
+    const all = MODES[group].sizes, possible = all.filter((s) => s <= available), wish = sizes[group] ?? all[0];
+    return choice(MODES[group].many, 'size', all.map((s) => [s, String(s), s > available]), possible.includes(wish) ? wish : possible.at(-1));
+  };
+  const chosen = () => { const d = new FormData(form); return { group: Number(d.get('group')), size: Number(d.get('size')), players: Number(d.get('players')) }; };
+  const start = playable.includes(last.group) ? last.group : playable[0];
+  let sizeField = sizeChoice(start);
+  const rule = h('p', { className: 'hint rule' });
   const best = h('p', { className: 'hint' });
   const form = h('form', {
     className: 'panel',
-    onchange: showBest,
+    onchange: (e) => {
+      if (e.target.name === 'size') sizes[chosen().group] = chosen().size;
+      if (e.target.name === 'group') {
+        const next = sizeChoice(chosen().group);
+        sizeField.replaceWith(next);
+        sizeField = next;
+      }
+      showInfo();
+    },
     onsubmit: (e) => {
       e.preventDefault();
-      const d = new FormData(form);
-      write('last', { pairs: Number(d.get('pairs')), players: Number(d.get('players')) });
-      location.hash = `#/spiel/${id}/${d.get('pairs')}/${d.get('players')}`;
+      const { group, size, players } = chosen();
+      write('last', { group, players, sizes: { ...sizes, [group]: size } });
+      location.hash = `#/spiel/${id}/${size}/${players}/${group}`;
     },
   },
-  choice('Paare', 'pairs', SIZES.map((s) => [s, String(s), s > available]), pairs),
+  choice('Spielart', 'group', groups.map((g) => [g, MODES[g].many, !playable.includes(g)]), start), rule,
+  sizeField,
   choice('Wer spielt?', 'players', [[1, 'Allein'], [2, 'Zu zweit'], [3, 'Zu dritt'], [4, 'Zu viert']], last.players),
   best, h('button', { className: 'big' }, 'Spielen'));
-  function showBest() {
-    const d = new FormData(form);
-    const b = read('best', {})[d.get('pairs')];
-    best.textContent = d.get('players') === '1' && b ? `Bestwerte: ${count(b.moves, 'Zug', 'Züge')}, ${clock(b.time)} Minuten` : '';
+  function showInfo() {
+    const { group, size, players } = chosen();
+    rule.textContent = group === 2 ? '' : `Jedes Foto liegt ${group === 3 ? 'dreimal' : 'viermal'} auf dem Tisch. Decke weiter auf, solange es passt. Beim ersten falschen Foto werden alle wieder umgedreht.`;
+    const b = read('best', {})[bestKey(group, size)];
+    best.textContent = players === 1 && b ? `Bestwerte: ${count(b.moves, 'Zug', 'Züge')}, ${clock(b.time)} Minuten` : '';
   }
-  showBest();
+  showInfo();
   return form;
 }
 
@@ -356,13 +377,13 @@ async function editPhoto(photo) {
 }
 
 // ---- Spiel ----
-async function gameView(alive, id, pairs, players) {
+async function gameView(alive, id, size, players, group) {
   const photos = await store.listPhotos(id);
   if (!alive()) return;
-  if (!SIZES.includes(pairs) || photos.length < pairs || !(players >= 1 && players <= 4)) { location.replace(`#/sammlung/${id}`); return; }
+  if (!MODES[group]?.sizes.includes(size) || photos.length < size || !(players >= 1 && players <= 4)) { location.replace(`#/sammlung/${id}`); return; }
 
-  const chosen = shuffle(photos).slice(0, pairs);
-  const game = createGame(chosen.map((p) => p.id), { players });
+  const chosen = shuffle(photos).slice(0, size);
+  const game = createGame(chosen.map((p) => p.id), { players, group });
   const byId = new Map(chosen.map((p) => [p.id, p]));
   const number = new Map(chosen.map((p, i) => [p.id, i + 1]));
 
@@ -406,7 +427,7 @@ async function gameView(alive, id, pairs, players) {
       cards[i].setAttribute('aria-label', `Karte ${i + 1}, ${what}`);
     });
     if (players > 1) {
-      status.replaceChildren(...game.scores.map((s, p) => h('span', { className: `player p${p}${p === game.current ? ' turn' : ''}`, ariaLabel: `Spieler ${p + 1}: ${count(s, 'Paar', 'Paare')}${p === game.current ? ', am Zug' : ''}` },
+      status.replaceChildren(...game.scores.map((s, p) => h('span', { className: `player p${p}${p === game.current ? ' turn' : ''}`, ariaLabel: `Spieler ${p + 1}: ${count(s, MODES[group].one, MODES[group].many)}${p === game.current ? ', am Zug' : ''}` },
         h('span', { className: 'name' }, `Spieler ${p + 1}`), h('b', {}, String(s)))));
     }
     tick();
@@ -425,12 +446,12 @@ async function gameView(alive, id, pairs, players) {
     let title, text;
     if (players === 1) {
       const all = read('best', {});
-      const old = all[pairs];
+      const key = bestKey(group, size), old = all[key];
       const time = Math.floor(seconds);
       const records = [old && game.moves < old.moves && 'wenigste Züge', old && time < old.time && 'schnellste Zeit'].filter(Boolean);
-      all[pairs] = { moves: Math.min(game.moves, old?.moves ?? Infinity), time: Math.min(time, old?.time ?? Infinity) };
+      all[key] = { moves: Math.min(game.moves, old?.moves ?? Infinity), time: Math.min(time, old?.time ?? Infinity) };
       write('best', all);
-      title = 'Alle Paare gefunden!';
+      title = `Alle ${MODES[group].many} gefunden!`;
       text = `${count(game.moves, 'Zug', 'Züge')} in ${clock(time)} Minuten.${records.length ? ` Neuer Bestwert: ${records.join(' und ')}.` : ''}`;
     } else {
       const win = winners(game);
@@ -459,7 +480,7 @@ async function route() {
   document.body.classList.toggle('playing', name === 'spiel');
   try {
     if (name === 'sammlung') await collectionView(alive, args[0] ?? '');
-    else if (name === 'spiel') await gameView(alive, args[0] ?? '', Number(args[1]), Number(args[2]));
+    else if (name === 'spiel') await gameView(alive, args[0] ?? '', Number(args[1]), Number(args[2]), Number(args[3] ?? 2));
     else if (name === 'einstellungen') await settingsView(alive);
     else await homeView(alive);
   } catch (err) {

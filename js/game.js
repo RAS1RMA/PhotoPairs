@@ -1,5 +1,10 @@
 // Spielregeln, ohne Oberfläche und ohne Zeitgeber.
-export const SIZES = [6, 10, 15, 21, 32]; // Paare
+// Spielarten: wie oft jedes Foto auf dem Tisch liegt. sizes = wie viele verschiedene Fotos.
+export const MODES = {
+  2: { one: 'Paar', many: 'Paare', sizes: [6, 10, 15, 21, 32] },
+  3: { one: 'Drilling', many: 'Drillinge', sizes: [4, 6, 10] },
+  4: { one: 'Vierling', many: 'Vierlinge', sizes: [3, 5, 8] },
+};
 
 export function shuffle(list, rng = Math.random) {
   const a = [...list];
@@ -10,10 +15,12 @@ export function shuffle(list, rng = Math.random) {
   return a;
 }
 
-export function createGame(photoIds, { players = 1, rng = Math.random } = {}) {
+export function createGame(photoIds, { group = 2, players = 1, rng = Math.random } = {}) {
   return {
-    cards: shuffle([...photoIds, ...photoIds], rng).map((photo) => ({ photo, state: 'down', by: null })),
+    cards: shuffle(photoIds.flatMap((id) => Array(group).fill(id)), rng).map((photo) => ({ photo, state: 'down', by: null })),
     open: [],
+    locked: false,
+    group,
     players,
     current: 0,
     scores: Array(players).fill(0),
@@ -21,24 +28,30 @@ export function createGame(photoIds, { players = 1, rng = Math.random } = {}) {
   };
 }
 
-// Nach 'miss' bleiben beide Karten offen und alles ist gesperrt, bis resolveMiss() aufgerufen wird.
+// Man deckt auf, bis die Gruppe voll ist ('match') oder ein Foto nicht passt ('miss'); beides zählt als ein Zug.
+// Nach 'miss' bleiben die Karten offen und alles ist gesperrt, bis resolveMiss() aufgerufen wird.
 export function flip(game, i) {
   const card = game.cards[i];
-  if (!card || card.state !== 'down' || game.open.length === 2) return 'ignored';
+  if (!card || card.state !== 'down' || game.locked) return 'ignored';
   card.state = 'up';
   game.open.push(i);
   if (game.open.length === 1) return 'first';
+  if (card.photo !== game.cards[game.open[0]].photo) {
+    game.moves++;
+    game.locked = true;
+    return 'miss';
+  }
+  if (game.open.length < game.group) return 'more';
   game.moves++;
-  const pair = game.open.map((k) => game.cards[k]);
-  if (pair[0].photo !== pair[1].photo) return 'miss';
-  for (const c of pair) { c.state = 'found'; c.by = game.current; }
+  for (const c of game.open.map((k) => game.cards[k])) { c.state = 'found'; c.by = game.current; }
   game.scores[game.current]++;
   game.open = [];
   return 'match';
 }
 
 export function resolveMiss(game) {
-  if (game.open.length !== 2) return;
+  if (!game.locked) return;
+  game.locked = false;
   for (const i of game.open) game.cards[i].state = 'down';
   game.open = [];
   game.current = (game.current + 1) % game.players;

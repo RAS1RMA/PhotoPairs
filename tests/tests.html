@@ -48,6 +48,23 @@ await test('dieselbe, gefundene oder fehlende Karte wird ignoriert', () => {
   G.flip(g, 0); eq(G.flip(g, 0), 'ignored');
   G.flip(g, 1); eq([G.flip(g, 0), G.flip(g, 99), g.moves], ['ignored', 'ignored', 1]);
 });
+await test('Drillinge und Vierlinge: aufdecken, solange es passt', () => {
+  for (const group of [3, 4]) {
+    const g = G.createGame([1, 2], { players: 2, group });
+    eq(g.cards.map((c) => c.photo).sort(), [1, 2].flatMap((id) => Array(group).fill(id)));
+    g.cards.sort((a, b) => a.photo - b.photo);
+    // Fehler bei der zweiten und bei der letzten Karte
+    eq([G.flip(g, 0), G.flip(g, group), G.flip(g, 1)], ['first', 'miss', 'ignored']);
+    G.resolveMiss(g);
+    eq([g.current, g.moves], [1, 1]);
+    G.flip(g, 0); for (let i = 1; i < group - 1; i++) eq(G.flip(g, i), 'more');
+    G.resolveMiss(g); eq(g.open.length, group - 1); // ohne Fehler bleibt alles offen
+    eq(G.flip(g, group), 'miss'); G.resolveMiss(g);
+    eq([g.current, g.moves, g.scores, g.cards.every((c) => c.state === 'down')], [0, 2, [0, 0], true]);
+    for (const first of [0, group]) for (let i = 0; i < group; i++) eq(G.flip(g, first + i), i === 0 ? 'first' : i < group - 1 ? 'more' : 'match');
+    eq([g.current, g.moves, g.scores, G.isOver(g)], [0, 4, [2, 0], true]);
+  }
+});
 await test('Ende und Gleichstand', () => {
   const g = laid([1, 2], 2);
   G.flip(g, 0); G.flip(g, 1); eq(G.isOver(g), false);
@@ -55,10 +72,11 @@ await test('Ende und Gleichstand', () => {
   eq([G.isOver(g), G.winners(g)], [true, [0, 1]]);
 });
 await test('Karten passen in die Fläche und sind auf dem iPhone tippbar', () => {
-  for (const [w, h] of [[374, 620], [1200, 700], [800, 260]]) for (const s of G.SIZES) {
-    const { cols, rows, size } = G.bestGrid(s * 2, w, h, 6);
-    if (cols * rows < s * 2 || cols * size + (cols - 1) * 6 > w || rows * size + (rows - 1) * 6 > h) throw new Error('passt nicht');
-    if (size < 44) throw new Error(`${s} Paare auf ${w}×${h}: nur ${size} Pixel`);
+  for (const [w, h] of [[374, 620], [1200, 700], [800, 260]]) for (const [group, mode] of Object.entries(G.MODES)) for (const s of mode.sizes) {
+    const n = s * group;
+    const { cols, rows, size } = G.bestGrid(n, w, h, 6);
+    if (cols * rows < n || cols * size + (cols - 1) * 6 > w || rows * size + (rows - 1) * 6 > h) throw new Error('passt nicht');
+    if (size < 44) throw new Error(`${s} ${mode.many} auf ${w}×${h}: nur ${size} Pixel`);
   }
 });
 for (const n of ['pruef-a', 'pruef-b', 'pruef-c', 'pruef-v1']) await new Promise((ok) => { const r = indexedDB.deleteDatabase(n); r.onsuccess = r.onerror = r.onblocked = ok; });

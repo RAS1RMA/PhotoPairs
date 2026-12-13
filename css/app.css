@@ -105,5 +105,12 @@ button:disabled { opacity: .5; cursor: default; }
 .card.found { cursor: default; opacity: .45; transition: opacity .5s .5s; }
 @media (prefers-reduced-motion: reduce) { .inner, .card.found { transition: none; } }
 
+/* iPad als App (wie bei den Lernkarten): iPadOS legt über die obersten ~35 Punkte zeitweise einen Unschärfe-Verlauf
+   und im Fenster die Knöpfe ●●●. env(safe-area-inset-top) ist dort 0, darum fester Abstand. Der Streifen verhindert,
+   dass beim Scrollen Fotos in diesen Bereich laufen. */
+.ipad-app main { padding-top: max(46px, calc(env(safe-area-inset-top) + 1rem)); }
+.ipad-app .playing main { padding-top: max(38px, calc(env(safe-area-inset-top) + .5rem)); }
+.ipad-app body::before { content: ""; position: fixed; inset: 0 0 auto; height: max(38px, env(safe-area-inset-top)); background: var(--bg); z-index: 5; }
+
 #toast { position: fixed; left: 50%; bottom: calc(1.2rem + env(safe-area-inset-bottom)); transform: translate(-50%, 200%); width: max-content; max-width: calc(100vw - 2rem); pointer-events: none; padding: .7rem 1.1rem; border-radius: 10px; background: var(--text); color: var(--bg); transition: transform .25s; visibility: hidden; }
 #toast.show { transform: translate(-50%, 0); visibility: visible; }

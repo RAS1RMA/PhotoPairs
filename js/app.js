@@ -415,6 +415,9 @@ async function route() {
   }
 }
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); toastEl.classList.remove('show'); route(); });
+// iPad als App: oben Platz für Unschärfe-Verlauf und Fensterknöpfe von iPadOS lassen (siehe app.css, .ipad-app)
+if (navigator.maxTouchPoints > 1 && /iPad|Macintosh/.test(navigator.userAgent)
+  && (navigator.standalone || matchMedia('(display-mode: standalone)').matches)) document.documentElement.classList.add('ipad-app');
 route().then(sync.init);
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Offline-Betrieb nicht verfügbar', e));

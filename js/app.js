@@ -1,0 +1,420 @@
+import { SIZES, shuffle, createGame, flip, resolveMiss, isOver, winners, bestGrid } from './game.js';
+import * as store from './photos.js';
+import * as backup from './backup.js';
+import * as sync from './sync.js';
+
+const view = document.getElementById('view');
+const toastEl = document.getElementById('toast');
+const MISS_MS = 1200; // so lange bleiben zwei ungleiche Karten sichtbar
+let cleanup = []; // wird beim Verlassen einer Ansicht abgearbeitet
+let visit = 0;
+
+// ---- Hilfen ----
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k in el && k !== 'list') el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  el.append(...children.flat().filter((c) => c != null && c !== false));
+  return el;
+}
+
+let toastTimer;
+function toast(text, stay = false) {
+  toastEl.textContent = text;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  if (!stay) toastTimer = setTimeout(() => toastEl.classList.remove('show'), 4000);
+}
+
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+// Bildadressen gelten nur für die laufende Ansicht.
+function photoImg(photo) {
+  const url = URL.createObjectURL(photo.blob);
+  cleanup.push(() => URL.revokeObjectURL(url));
+  const img = h('img', { src: url, alt: '', draggable: false });
+  img.style.objectPosition = `${photo.x}% ${photo.y}%`;
+  return img;
+}
+
+// Dialog öffnen; liefert den Wert des gedrückten Knopfs ('' bei Abbruch).
+function openDialog(...content) {
+  const dialog = h('dialog', {}, h('form', { method: 'dialog' }, ...content));
+  const close = () => dialog.close('');
+  cleanup.push(close);
+  document.body.append(dialog);
+  dialog.showModal();
+  return new Promise((resolve) => dialog.addEventListener('close', () => {
+    cleanup = cleanup.filter((f) => f !== close);
+    dialog.remove();
+    resolve(dialog.returnValue);
+  }));
+}
+const cancelButton = () => h('button', { type: 'button', className: 'quiet', onclick: (e) => e.target.closest('dialog').close('') }, 'Abbrechen');
+
+async function askName(title, value = '') {
+  const input = h('input', { type: 'text', value, maxLength: 40, required: true, autofocus: true, ariaLabel: 'Name', placeholder: 'z. B. Urlaub' });
+  const ok = await openDialog(h('h2', {}, title), input, h('div', { className: 'actions' }, cancelButton(), h('button', { value: 'ok' }, 'Speichern')));
+  return ok ? input.value.trim() : '';
+}
+const confirmDialog = async (title, text, action) => Boolean(await openDialog(
+  h('h2', {}, title), h('p', {}, text),
+  h('div', { className: 'actions' }, cancelButton(), h('button', { value: 'ok', className: 'danger' }, action))));
+
+// ---- Bestwerte und letzte Auswahl ----
+const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(`photopairs.${key}`)) ?? fallback; } catch { return fallback; } };
+const write = (key, value) => { try { localStorage.setItem(`photopairs.${key}`, JSON.stringify(value)); } catch { /* dann eben ohne */ } };
+
+// ---- Sichern und Öffnen ----
+async function saveBackup(id) {
+  try {
+    toast('Die Datei wird vorbereitet …', true);
+    const file = await backup.makeFile(id);
+    toast(await backup.saveFile(file) ? `„${file.name}“ wurde erstellt.` : 'Abgebrochen.');
+  } catch (err) {
+    console.error(err);
+    toast('Die Datei konnte nicht erstellt werden.');
+  }
+}
+
+function openBackupButton(className = 'quiet') {
+  const input = h('input', {
+    type: 'file', hidden: true, // ohne „accept“: iOS kennt die Endung .photopairs nicht
+    onchange: async () => {
+      const [file] = input.files;
+      input.value = '';
+      if (!file) return;
+      let text;
+      try {
+        toast('Die Datei wird gelesen …', true);
+        const r = await backup.openFile(file);
+        text = `${count(r.added, 'Foto', 'Fotos')} hinzugefügt${r.duplicates ? `, ${r.duplicates} schon vorhanden` : ''}.`;
+        if (location.hash.length > 2) location.hash = '#/'; else await route();
+      } catch (err) {
+        console.error(err);
+        text = err.name === 'QuotaExceededError' ? 'Der Speicherplatz des Browsers reicht dafür nicht.' : err instanceof SyntaxError ? 'Die Datei ist beschädigt.' : err.message;
+      }
+      setTimeout(() => toast(text), 50); // nach dem Ansichtswechsel
+    },
+  });
+  return [h('button', { className, onclick: () => input.click() }, 'Datei öffnen'), input];
+}
+
+// ---- Einstellungen ----
+async function settingsView(alive) {
+  const { photos } = await store.getIndex();
+  if (!alive()) return;
+  const box = h('div', {});
+  view.replaceChildren(
+    h('header', {}, h('a', { href: '#/', className: 'up' }, '‹ Sammlungen'), h('h1', {}, 'Einstellungen')),
+    h('section', { className: 'panel' },
+      h('h2', {}, 'Sichern und übertragen'),
+      h('p', {}, 'Speichere alle Sammlungen samt Fotos in einer Datei. Auf einem anderen Gerät öffnest du sie hier mit „Datei öffnen“. Vorhandene Sammlungen werden dabei ergänzt, nicht überschrieben.'),
+      h('div', { className: 'actions start' },
+        h('button', { disabled: !photos.length, onclick: () => saveBackup() }, 'Alle Sammlungen sichern'), openBackupButton())),
+    h('section', { className: 'panel' }, h('h2', {}, 'Dropbox-Abgleich'), box));
+  settingsBox = box;
+  cleanup.push(() => { settingsBox = null; });
+  drawSync();
+}
+
+let settingsBox = null;
+function syncText() {
+  const { phase, message, last } = sync.status;
+  if (phase === 'syncing') return `${message || 'Wird abgeglichen'} …`;
+  if (message) return message;
+  return last ? `Abgeglichen um ${new Date(last).toLocaleTimeString('de', { hour: '2-digit', minute: '2-digit' })} Uhr.` : '';
+}
+function drawSync() {
+  if (!settingsBox) return;
+  const busy = sync.status.phase === 'syncing';
+  if (!sync.configured()) {
+    settingsBox.replaceChildren(h('p', {}, 'Noch nicht verfügbar: Der Dropbox-App-Schlüssel ist nicht eingetragen.'));
+  } else if (!sync.connected()) {
+    settingsBox.replaceChildren(
+      h('p', {}, 'Ausgeschaltet. Wenn du ihn einschaltest, werden verkleinerte Kopien deiner Fotos in deine Dropbox geladen, und alle verbundenen Geräte haben dieselben Sammlungen. PhotoPairs sieht dort nur seinen eigenen Ordner.'),
+      sync.status.message && h('p', { className: 'error' }, sync.status.message),
+      h('button', { onclick: () => sync.login().catch((err) => toast(err.message)) }, 'Mit Dropbox verbinden'));
+  } else {
+    settingsBox.replaceChildren(
+      h('p', { className: sync.status.phase === 'error' ? 'error' : '' }, `Eingeschaltet. ${syncText()}`),
+      h('div', { className: 'actions start' },
+        h('button', { disabled: busy, onclick: () => sync.sync() }, 'Jetzt abgleichen'),
+        h('button', {
+          className: 'quiet',
+          onclick: async () => {
+            if (await confirmDialog('Verbindung trennen?', 'Deine Sammlungen bleiben auf diesem Gerät und in der Dropbox erhalten.', 'Trennen')) await sync.logout();
+          },
+        }, 'Trennen')));
+  }
+}
+sync.onStatus(() => {
+  drawSync();
+  const line = document.getElementById('syncLine');
+  if (line) line.textContent = syncText();
+});
+sync.onRemoteData(() => { // Spiel, offene Dialoge und Einstellungen nicht stören
+  if (!document.querySelector('dialog') && !/^#\/(spiel|einstellungen)/.test(location.hash)) route();
+});
+
+// ---- Start: Sammlungen ----
+async function homeView(alive) {
+  const collections = await store.listCollections();
+  const sets = await Promise.all(collections.map((c) => store.listPhotos(c.id)));
+  if (!alive()) return;
+  const create = async () => {
+    const name = await askName('Neue Sammlung');
+    if (name) location.hash = `#/sammlung/${await store.addCollection(name)}`;
+  };
+  view.replaceChildren(
+    h('header', {}, h('h1', {}, 'PhotoPairs'), h('a', { href: '#/einstellungen', className: 'link' }, 'Einstellungen'), collections.length > 0 && h('button', { onclick: create }, 'Neue Sammlung')),
+    ...(sync.connected() ? [h('p', { id: 'syncLine', className: 'hint' }, syncText())] : []),
+    collections.length
+      ? h('ul', { className: 'collections' }, collections.map((c, i) => h('li', {},
+        h('a', { href: `#/sammlung/${c.id}` },
+          h('div', { className: 'cover' }, Array.from({ length: 4 }, (_, k) => (sets[i][k] ? photoImg(sets[i][k]) : h('span', { className: 'back' })))),
+          h('strong', {}, c.name), h('small', {}, count(sets[i].length, 'Foto', 'Fotos'))))))
+      : h('section', { className: 'empty' },
+        h('div', { className: 'fan', ariaHidden: 'true' }, h('span', { className: 'back' }), h('span', { className: 'back' })),
+        h('h2', {}, 'Finde die Paare in deinen Fotos'),
+        h('p', {}, 'Lege eine Sammlung an und füge mindestens 6 Fotos hinzu. Es wird nichts ins Internet geladen, außer du schaltest den Dropbox-Abgleich ein.'),
+        h('div', { className: 'actions center' }, h('button', { onclick: create }, 'Erste Sammlung anlegen'), openBackupButton())));
+}
+
+// ---- Sammlung: Fotos und Spielauswahl ----
+async function collectionView(alive, id) {
+  const collection = await store.getCollection(id);
+  const photos = collection && await store.listPhotos(id);
+  if (!alive()) return;
+  if (!collection) { location.replace('#/'); return; }
+
+  const reload = () => alive() && route();
+  const add = async (files) => {
+    files = [...files];
+    if (!files.length) return;
+    try {
+      const r = await store.addPhotos(id, files, (n, all) => toast(`Foto ${n} von ${all} wird geladen …`, true));
+      toast([
+        `${count(r.added, 'Foto', 'Fotos')} hinzugefügt`,
+        r.duplicates && `${r.duplicates} schon vorhanden`,
+        r.failed && `${r.failed} nicht lesbar`,
+      ].filter(Boolean).join(', ') + '.');
+    } catch (err) {
+      console.error(err);
+      toast('Speichern nicht möglich. Vermutlich ist der Speicherplatz des Browsers voll.');
+    }
+    reload();
+  };
+  const picker = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => add(picker.files) });
+
+  const onDrag = (e) => { e.preventDefault(); view.classList.toggle('drop', e.type === 'dragover'); };
+  const onDrop = (e) => { onDrag(e); add(e.dataTransfer.files); };
+  const drags = [['dragover', onDrag], ['dragleave', onDrag], ['drop', onDrop]];
+  drags.forEach(([t, f]) => document.addEventListener(t, f));
+  cleanup.push(() => { drags.forEach(([t, f]) => document.removeEventListener(t, f)); view.classList.remove('drop'); });
+
+  const rename = async () => {
+    const name = await askName('Sammlung umbenennen', collection.name);
+    if (name) { await store.renameCollection(id, name); reload(); }
+  };
+  const remove = async () => {
+    if (await confirmDialog(`„${collection.name}“ löschen?`, `Die Sammlung und ihre ${count(photos.length, 'Fotokopie', 'Fotokopien')} werden aus dem Spiel gelöscht${sync.connected() ? ', auch in der Dropbox und auf deinen anderen Geräten' : ''}. Deine Originalfotos bleiben erhalten.`, 'Löschen')) {
+      await store.deleteCollection(id);
+      location.hash = '#/';
+    }
+  };
+
+  view.replaceChildren(
+    h('header', {}, h('a', { href: '#/', className: 'up' }, '‹ Sammlungen'), h('h1', {}, collection.name)),
+    playPanel(id, photos.length),
+    h('section', {},
+      h('div', { className: 'row' }, h('h2', {}, count(photos.length, 'Foto', 'Fotos')), h('button', { onclick: () => picker.click() }, 'Fotos hinzufügen'), picker),
+      photos.length
+        ? h('p', { className: 'hint' }, 'Tippe auf ein Foto, um den Ausschnitt zu ändern oder es zu entfernen.')
+        : h('p', { className: 'hint' }, 'Wähle mehrere Fotos auf einmal aus oder ziehe sie am Mac in dieses Fenster.'),
+      h('ul', { className: 'photos' }, photos.map((p, i) => h('li', {},
+        h('button', { ariaLabel: `Foto ${i + 1} bearbeiten`, onclick: async () => { if (await editPhoto(p)) reload(); } }, photoImg(p)))))),
+    h('footer', {}, photos.length > 0 && h('button', { className: 'quiet', onclick: () => saveBackup(id) }, 'Als Datei sichern'), h('button', { className: 'quiet', onclick: rename }, 'Umbenennen'), h('button', { className: 'quiet danger', onclick: remove }, 'Sammlung löschen')));
+}
+
+function playPanel(id, available) {
+  if (available < SIZES[0]) {
+    return h('section', { className: 'panel' }, h('p', {}, `Noch ${count(SIZES[0] - available, 'Foto', 'Fotos')}, dann kannst du spielen.`));
+  }
+  const last = read('last', { pairs: SIZES[0], players: 1 });
+  const possible = SIZES.filter((s) => s <= available);
+  const pairs = possible.includes(last.pairs) ? last.pairs : possible.at(-1);
+  const choice = (legend, name, options, checked) => h('fieldset', {}, h('legend', {}, legend),
+    h('div', { className: 'choices' }, options.map(([value, label, disabled]) => h('label', {},
+      h('input', { type: 'radio', name, value, checked: value === checked, disabled: Boolean(disabled) }), h('span', {}, label)))));
+  const best = h('p', { className: 'hint' });
+  const form = h('form', {
+    className: 'panel',
+    onchange: showBest,
+    onsubmit: (e) => {
+      e.preventDefault();
+      const d = new FormData(form);
+      write('last', { pairs: Number(d.get('pairs')), players: Number(d.get('players')) });
+      location.hash = `#/spiel/${id}/${d.get('pairs')}/${d.get('players')}`;
+    },
+  },
+  choice('Paare', 'pairs', SIZES.map((s) => [s, String(s), s > available]), pairs),
+  choice('Wer spielt?', 'players', [[1, 'Allein'], [2, 'Zu zweit'], [3, 'Zu dritt'], [4, 'Zu viert']], last.players),
+  best, h('button', { className: 'big' }, 'Spielen'));
+  function showBest() {
+    const d = new FormData(form);
+    const b = read('best', {})[d.get('pairs')];
+    best.textContent = d.get('players') === '1' && b ? `Bestwerte: ${count(b.moves, 'Zug', 'Züge')}, ${clock(b.time)} Minuten` : '';
+  }
+  showBest();
+  return form;
+}
+
+// Ausschnitt verschieben oder Foto entfernen. Liefert true, wenn sich etwas geändert hat.
+async function editPhoto(photo) {
+  const img = photoImg(photo);
+  let { x, y } = photo;
+  let last;
+  const clamp = (v) => Math.min(100, Math.max(0, v));
+  const move = (dx, dy) => { // Bildpunkte, um die das Bild verschoben wird
+    const box = img.clientWidth;
+    const k = box / Math.min(img.naturalWidth, img.naturalHeight);
+    const spareX = img.naturalWidth * k - box, spareY = img.naturalHeight * k - box;
+    if (spareX > 1) x = clamp(x - (dx / spareX) * 100);
+    if (spareY > 1) y = clamp(y - (dy / spareY) * 100);
+    img.style.objectPosition = `${x}% ${y}%`;
+  };
+  const arrows = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] };
+  const crop = h('div', {
+    className: 'crop', tabIndex: 0, role: 'group', ariaLabel: 'Ausschnitt, mit den Pfeiltasten verschieben',
+    onpointerdown: (e) => { crop.setPointerCapture(e.pointerId); last = e; },
+    onpointermove: (e) => { if (crop.hasPointerCapture(e.pointerId)) { move(e.clientX - last.clientX, e.clientY - last.clientY); last = e; } },
+    onkeydown: (e) => { if (arrows[e.key]) { e.preventDefault(); move(...arrows[e.key]); } },
+  }, img);
+  const answer = await openDialog(h('h2', {}, 'Ausschnitt'), h('p', { className: 'hint' }, 'Ziehe das Foto, bis der Ausschnitt passt.'), crop,
+    h('div', { className: 'actions' }, h('button', { value: 'remove', className: 'quiet danger' }, 'Entfernen'), cancelButton(), h('button', { value: 'ok' }, 'Speichern')));
+  if (answer === 'remove') await store.deletePhoto(photo.id);
+  if (answer === 'ok') await store.cropPhoto(photo.id, x, y);
+  return Boolean(answer);
+}
+
+// ---- Spiel ----
+async function gameView(alive, id, pairs, players) {
+  const photos = await store.listPhotos(id);
+  if (!alive()) return;
+  if (!SIZES.includes(pairs) || photos.length < pairs || !(players >= 1 && players <= 4)) { location.replace(`#/sammlung/${id}`); return; }
+
+  const chosen = shuffle(photos).slice(0, pairs);
+  const game = createGame(chosen.map((p) => p.id), { players });
+  const byId = new Map(chosen.map((p) => [p.id, p]));
+  const number = new Map(chosen.map((p, i) => [p.id, i + 1]));
+
+  // Zeit läuft ab der ersten Karte und nur, solange das Spiel sichtbar ist.
+  let seconds = 0, running = false, lastTick = 0;
+  const tick = () => {
+    const now = performance.now();
+    if (running && !document.hidden) seconds += Math.min(2, (now - lastTick) / 1000);
+    lastTick = now;
+    if (players === 1) status.textContent = `${count(game.moves, 'Zug', 'Züge')} · ${clock(seconds)}`;
+  };
+  const ticker = setInterval(tick, 250);
+  let missTimer, endTimer;
+  cleanup.push(() => { clearInterval(ticker); clearTimeout(missTimer); clearTimeout(endTimer); });
+
+  const status = h('div', { className: 'status' });
+  const board = h('div', { className: 'board' });
+  const cards = game.cards.map((c, i) => h('button', { className: 'card', onclick: () => play(i) },
+    h('span', { className: 'inner' }, h('span', { className: 'back' }), h('span', { className: 'front' }, photoImg(byId.get(c.photo))))));
+  board.append(...cards);
+
+  const quit = async () => {
+    if (game.moves && !isOver(game) && !await confirmDialog('Spiel beenden?', 'Der Spielstand geht verloren.', 'Beenden')) return;
+    location.hash = `#/sammlung/${id}`;
+  };
+  view.replaceChildren(h('div', { className: 'game' }, h('header', {}, h('button', { className: 'quiet', onclick: quit }, 'Beenden'), status), board));
+
+  const layout = () => {
+    const gap = board.clientWidth < 600 ? 6 : 12;
+    const { cols, size } = bestGrid(cards.length, board.clientWidth, board.clientHeight, gap);
+    board.style.cssText = `--cols:${cols};--size:${Math.min(size, 240)}px;--gap:${gap}px`;
+  };
+  const observer = new ResizeObserver(layout);
+  observer.observe(board);
+  cleanup.push(() => observer.disconnect());
+
+  function paint() {
+    game.cards.forEach((c, i) => {
+      cards[i].className = `card ${c.state}`;
+      const what = c.state === 'down' ? 'verdeckt' : `Foto ${number.get(c.photo)}${c.state === 'found' ? ', gefunden' : ''}`;
+      cards[i].setAttribute('aria-label', `Karte ${i + 1}, ${what}`);
+    });
+    if (players > 1) {
+      status.replaceChildren(...game.scores.map((s, p) => h('span', { className: `player p${p}${p === game.current ? ' turn' : ''}`, ariaLabel: `Spieler ${p + 1}: ${count(s, 'Paar', 'Paare')}${p === game.current ? ', am Zug' : ''}` },
+        h('span', { className: 'name' }, `Spieler ${p + 1}`), h('b', {}, String(s)))));
+    }
+    tick();
+  }
+
+  function play(i) {
+    const result = flip(game, i);
+    if (result === 'ignored') return;
+    if (!running) { running = true; lastTick = performance.now(); }
+    paint();
+    if (result === 'miss') missTimer = setTimeout(() => { resolveMiss(game); paint(); }, MISS_MS);
+    if (isOver(game)) { running = false; endTimer = setTimeout(finish, 900); }
+  }
+
+  async function finish() {
+    let title, text;
+    if (players === 1) {
+      const all = read('best', {});
+      const old = all[pairs];
+      const time = Math.floor(seconds);
+      const records = [old && game.moves < old.moves && 'wenigste Züge', old && time < old.time && 'schnellste Zeit'].filter(Boolean);
+      all[pairs] = { moves: Math.min(game.moves, old?.moves ?? Infinity), time: Math.min(time, old?.time ?? Infinity) };
+      write('best', all);
+      title = 'Alle Paare gefunden!';
+      text = `${count(game.moves, 'Zug', 'Züge')} in ${clock(time)} Minuten.${records.length ? ` Neuer Bestwert: ${records.join(' und ')}.` : ''}`;
+    } else {
+      const win = winners(game);
+      title = win.length === 1 ? `Spieler ${win[0] + 1} gewinnt!` : 'Unentschieden!';
+      text = game.scores.map((s, p) => `Spieler ${p + 1}: ${s}`).join(' · ');
+    }
+    const answer = await openDialog(h('h2', {}, title), h('p', {}, text),
+      h('div', { className: 'actions' }, h('button', { value: 'back', className: 'quiet' }, 'Zur Sammlung'), h('button', { value: 'again', autofocus: true }, 'Noch einmal')));
+    if (!alive()) return;
+    if (answer === 'again') route();
+    else if (answer === 'back') location.hash = `#/sammlung/${id}`;
+  }
+
+  paint();
+  layout();
+}
+
+// ---- Wegweiser ----
+async function route() {
+  const me = ++visit;
+  const old = cleanup;
+  cleanup = [];
+  old.forEach((f) => f());
+  const [name, ...args] = location.hash.slice(2).split('/');
+  const alive = () => me === visit;
+  document.body.classList.toggle('playing', name === 'spiel');
+  try {
+    if (name === 'sammlung') await collectionView(alive, args[0] ?? '');
+    else if (name === 'spiel') await gameView(alive, args[0] ?? '', Number(args[1]), Number(args[2]));
+    else if (name === 'einstellungen') await settingsView(alive);
+    else await homeView(alive);
+  } catch (err) {
+    console.error(err);
+    if (alive()) view.replaceChildren(h('section', { className: 'empty' }, h('h2', {}, 'Die Fotos lassen sich nicht öffnen'), h('p', {}, 'Der Browser gibt den Speicher nicht frei. Im privaten Modus ist das Spiel oft nicht nutzbar.')));
+  }
+}
+window.addEventListener('hashchange', () => { window.scrollTo(0, 0); toastEl.classList.remove('show'); route(); });
+route().then(sync.init);
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Offline-Betrieb nicht verfügbar', e));

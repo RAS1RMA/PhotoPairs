@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="de"><meta charset="utf-8"><title>PhotoPairs – Prüfungen</title>
+<body style="font: 16px system-ui"><h1>Prüfungen</h1><pre id="out"></pre>
+<script type="module">
+import * as G from '../js/game.js';
+import * as P from '../js/photos.js';
+import * as M from '../js/merge.js';
+import * as B from '../js/backup.js';
+import * as D from '../js/dropbox.js';
+import * as Y from '../js/sync.js';
+P.useDatabase('pruef-c'); // nie die echten Sammlungen anfassen
+const out = document.getElementById('out');
+let failed = 0;
+const eq = (a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${JSON.stringify(a)} statt ${JSON.stringify(b)}`); };
+async function test(name, fn) {
+  try { await fn(); out.textContent += `ok      ${name}\n`; }
+  catch (e) { failed++; out.textContent += `FEHLER  ${name}: ${e.message}\n`; }
+}
+// Spiel mit bekannter Lage: 1 1 2 2 ...
+const laid = (ids, players) => {
+  const g = G.createGame(ids, { players });
+  g.cards = ids.flatMap((id) => [id, id]).map((photo) => ({ photo, state: 'down', by: null }));
+  return g;
+};
+await test('jedes Foto liegt genau zweimal', () => {
+  const g = G.createGame([1, 2, 3, 4, 5, 6]);
+  eq(g.cards.map((c) => c.photo).sort(), [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]);
+});
+await test('Paar bleibt offen, dieselbe Person ist dran', () => {
+  const g = laid([1, 2], 2);
+  eq([G.flip(g, 0), G.flip(g, 1)], ['first', 'match']);
+  eq([g.current, g.scores, g.moves, g.cards[0].state], [0, [1, 0], 1, 'found']);
+});
+await test('kein Paar: zurückdrehen, nächste Person', () => {
+  const g = laid([1, 2], 2);
+  eq([G.flip(g, 0), G.flip(g, 2)], ['first', 'miss']);
+  eq(G.flip(g, 1), 'ignored');
+  G.resolveMiss(g);
+  eq([g.current, g.scores, g.cards.map((c) => c.state)], [1, [0, 0], ['down', 'down', 'down', 'down']]);
+});
+await test('nach der letzten Person kommt wieder die erste', () => {
+  const g = laid([1, 2], 2);
+  for (let n = 0; n < 2; n++) { G.flip(g, 0); G.flip(g, 2); G.resolveMiss(g); }
+  eq(g.current, 0);
+});
+await test('dieselbe, gefundene oder fehlende Karte wird ignoriert', () => {
+  const g = laid([1, 2], 1);
+  G.flip(g, 0); eq(G.flip(g, 0), 'ignored');
+  G.flip(g, 1); eq([G.flip(g, 0), G.flip(g, 99), g.moves], ['ignored', 'ignored', 1]);
+});
+await test('Ende und Gleichstand', () => {
+  const g = laid([1, 2], 2);
+  G.flip(g, 0); G.flip(g, 1); eq(G.isOver(g), false);
+  g.current = 1; G.flip(g, 2); G.flip(g, 3);
+  eq([G.isOver(g), G.winners(g)], [true, [0, 1]]);
+});
+await test('Karten passen in die Fläche und sind auf dem iPhone tippbar', () => {
+  for (const [w, h] of [[374, 620], [1200, 700], [800, 260]]) for (const s of G.SIZES) {
+    const { cols, rows, size } = G.bestGrid(s * 2, w, h, 6);
+    if (cols * rows < s * 2 || cols * size + (cols - 1) * 6 > w || rows * size + (rows - 1) * 6 > h) throw new Error('passt nicht');
+    if (size < 44) throw new Error(`${s} Paare auf ${w}×${h}: nur ${size} Pixel`);
+  }
+});
+for (const n of ['pruef-a', 'pruef-b', 'pruef-c', 'pruef-v1']) await new Promise((ok) => { const r = indexedDB.deleteDatabase(n); r.onsuccess = r.onerror = r.onblocked = ok; });
+const picture = (color, w = 1600, h = 1200) => new Promise((ok) => {
+  const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, w, h);
+  c.toBlob((b) => ok(new File([b], `${color}.png`, { type: 'image/png' })));
+});
+await test('Fotos: verkleinern, Doppelte und Unlesbare melden, mit Sammlung löschen', async () => {
+  const id = await P.addCollection('Prüfung');
+  try {
+    const red = await picture('red');
+    const r = await P.addPhotos(id, [red, red, new File(['kein Bild'], 'x.jpg', { type: 'image/jpeg' }), await picture('blue', 300, 500)]);
+    eq(r, { added: 2, duplicates: 1, failed: 1 });
+    const photos = await P.listPhotos(id);
+    const size = async (p) => { const b = await createImageBitmap(p.blob); return [b.width, b.height]; };
+    eq([await size(photos[0]), await size(photos[1])], [[1067, 800], [300, 500]]);
+    await P.cropPhoto(photos[0].id, 10, 50);
+    eq((await P.listPhotos(id))[0].x, 10);
+  } finally { await P.deleteCollection(id); }
+  eq([(await P.listPhotos(id)).length, await P.getCollection(id)], [0, undefined]);
+});
+
+const idx = (o) => ({ collections: [], photos: [], deleted: [], ...o });
+const C = (id, changed = 1, name = id) => ({ id, name, created: 1, changed });
+const F = (id, collection, hash, changed = 1, x = 50) => ({ id, collection, hash, x, y: 50, created: 1, changed });
+await test('Zusammenführen: spätere Änderung gewinnt, Löschen bleibt, Doppelte vereint, Reihenfolge egal', () => {
+  const a = idx({ collections: [C('sammlung1', 5, 'neu'), C('sammlung2')], photos: [F('fotoaaaa1', 'sammlung1', 'h1'), F('fotoaaaa2', 'sammlung2', 'h2')] });
+  const b = idx({ collections: [C('sammlung1', 3, 'alt')], photos: [F('fotobbbb1', 'sammlung1', 'h1'), F('fotobbbb3', 'sammlung1', 'h3', 2, 20)], deleted: [['sammlung2', 9]] });
+  const m = M.mergeIndex(a, b);
+  eq([m.collections.map((c) => c.name), m.photos.map((p) => p.id), m.deleted.map((d) => d[0])], [['neu'], ['fotoaaaa1', 'fotobbbb3'], ['fotoaaaa2', 'fotobbbb1', 'sammlung2']]);
+  eq(M.mergeIndex(b, a), m);
+  eq(M.mergeIndex(m, a), m);
+});
+const drop = (name) => new Promise((ok) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = ok; });
+const on = async (name, fn) => { P.useDatabase(name); return fn(); };
+const names = async () => Promise.all((await P.listCollections()).map(async (c) => `${c.name}:${(await P.listPhotos(c.id)).length}`));
+for (const n of ['pruef-a', 'pruef-b', 'pruef-c', 'pruef-v1']) await drop(n);
+
+await test('Datei: sichern, woanders öffnen, erneut öffnen ändert nichts, beschädigte ablehnen', async () => {
+  const file = await on('pruef-a', async () => {
+    const id = await P.addCollection('Urlaub/Meer');
+    await P.addPhotos(id, [await picture('red'), await picture('blue')]);
+    await P.cropPhoto((await P.listPhotos(id))[0].id, 12, 50);
+    return B.makeFile(id);
+  });
+  eq(/^Urlaub-Meer \d{4}-\d\d-\d\d\.photopairs$/.test(file.name), true);
+  await on('pruef-c', async () => {
+    eq(await B.openFile(file), { collections: 1, added: 2, duplicates: 0 });
+    eq(await B.openFile(file), { collections: 0, added: 0, duplicates: 2 });
+    const [c] = await P.listCollections(), photos = await P.listPhotos(c.id);
+    eq([c.name, photos[0].x, (await createImageBitmap(photos[1].blob)).height], ['Urlaub/Meer', 12, 800]);
+    await P.deleteCollection(c.id);
+    eq((await B.openFile(file)).added, 2); // Gelöschtes lässt sich aus der Sicherung zurückholen
+    eq(await names(), ['Urlaub/Meer:2']);
+    const bytes = new Uint8Array(await file.arrayBuffer()); bytes[700] ^= 255;
+    for (const bad of [new Blob([bytes]), new Blob(['Unsinn']), new Blob([])]) {
+      let refused = false; try { await B.openFile(bad); } catch { refused = true; } eq(refused, true);
+    }
+  });
+});
+
+await test('Stand aus Version 1 wird übernommen', async () => {
+  await new Promise((ok, no) => {
+    const r = indexedDB.open('pruef-v1', 1);
+    r.onupgradeneeded = () => {
+      const c = r.result.createObjectStore('collections', { keyPath: 'id', autoIncrement: true });
+      const p = r.result.createObjectStore('photos', { keyPath: 'id', autoIncrement: true }); p.createIndex('collection', 'collection');
+      c.add({ name: 'Alt', created: 5 }); p.add({ collection: 1, blob: new Blob(['x']), hash: 'h', x: 30, y: 50, created: 6 });
+    };
+    r.onsuccess = () => { r.result.close(); ok(); }; r.onerror = no;
+  });
+  await on('pruef-v1', async () => { eq(await names(), ['Alt:1']); eq((await P.getIndex()).photos[0].x, 30); });
+});
+
+// Nachgebaute Dropbox im Arbeitsspeicher
+const cloud = new Map(); let rev = 0, uploads = 0, beforeIndexUpload = null;
+const realFetch = window.fetch;
+window.fetch = async (url, { headers, body }) => {
+  const reply = (status, data, h = {}) => new Response(data instanceof Blob ? data : JSON.stringify(data), { status, headers: h });
+  const arg = headers['Dropbox-API-Arg'] ? JSON.parse(headers['Dropbox-API-Arg']) : JSON.parse(body ?? 'null');
+  if (url.endsWith('/download')) { const f = cloud.get(arg.path); return f ? reply(200, f.blob, { 'Dropbox-API-Result': JSON.stringify({ rev: f.rev }) }) : reply(409, { error_summary: 'path/not_found/..' }); }
+  if (url.endsWith('/upload')) {
+    if (arg.path === '/photopairs.json' && beforeIndexUpload) { const f = beforeIndexUpload; beforeIndexUpload = null; f(); }
+    const old = cloud.get(arg.path);
+    if (arg.mode === 'add' ? old : arg.mode.update && arg.mode.update !== old?.rev) return reply(409, { error_summary: 'path/conflict/file/..' });
+    cloud.set(arg.path, { blob: body, rev: `r${++rev}` }); uploads++; return reply(200, {});
+  }
+  if (url.endsWith('/list_folder')) return reply(200, { entries: [...cloud.keys()].filter((k) => k.startsWith(arg.path + '/')).map((k) => ({ '.tag': 'file', name: k.split('/').pop() })), has_more: false });
+  if (url.endsWith('/delete_v2')) { cloud.delete(arg.path); return reply(200, {}); }
+  return reply(500, {});
+};
+const device = (name, fn = () => {}) => on(name, async () => {
+  await P.setValue('dropboxToken', { access: 'x', exp: Date.now() + 1e9, refresh: 'y' });
+  await D.init(); const r = await fn(); await Y.sync(); eq(Y.status.phase, 'idle'); return r;
+});
+await test('Dropbox: zweites Gerät bekommt alles, Änderungen und Löschen kommen an', async () => {
+  await drop('pruef-a'); await drop('pruef-b');
+  const id = await device('pruef-a', async () => { const c = await P.addCollection('Katzen'); await P.addPhotos(c, [await picture('red'), await picture('green')]); return c; });
+  eq(cloud.size, 3);
+  await device('pruef-b', async () => eq(await names(), []));
+  await on('pruef-b', async () => { eq(await names(), ['Katzen:2']); eq((await createImageBitmap((await P.listPhotos(id))[0].blob)).height, 800); });
+  const before = uploads; await device('pruef-b'); await device('pruef-a'); eq(uploads, before); // Ruhe, wenn nichts zu tun ist
+  await device('pruef-b', async () => { await P.renameCollection(id, 'Kater'); await P.deletePhoto((await P.listPhotos(id))[0].id); });
+  await device('pruef-a'); await on('pruef-a', async () => eq(await names(), ['Kater:1']));
+  eq(cloud.size, 2);
+});
+await test('Dropbox: gleichzeitig gespeichert und dasselbe Foto auf beiden Geräten', async () => {
+  const id = (await on('pruef-a', P.listCollections))[0].id;
+  await on('pruef-b', async () => P.addPhotos(id, [await picture('yellow')]));
+  // Während Gerät A hochlädt, ändert ein anderes Gerät das Verzeichnis
+  const other = JSON.parse(await cloud.get('/photopairs.json').blob.text());
+  beforeIndexUpload = () => { other.collections.push(C('sammlungxyz', 5, 'Hunde')); cloud.set('/photopairs.json', { blob: new Blob([JSON.stringify(other)]), rev: `r${++rev}` }); };
+  await device('pruef-a', async () => P.addPhotos(id, [await picture('yellow'), await picture('pink')]));
+  await device('pruef-b'); await device('pruef-a');
+  const a = await on('pruef-a', P.getIndex), b = await on('pruef-b', P.getIndex);
+  eq(a, b); eq([a.photos.length, a.collections.length], [3, 2]);
+  eq([...cloud.keys()].filter((k) => k.startsWith('/fotos/')).length, 3);
+});
+window.fetch = realFetch;
+out.textContent += failed ? `\n${failed} fehlgeschlagen` : '\nAlles in Ordnung';
+</script></body></html>

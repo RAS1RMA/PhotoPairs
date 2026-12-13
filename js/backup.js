@@ -43,10 +43,10 @@ export async function openFile(file) {
   const files = await readZip(file);
   if (!files.has(INDEX)) throw new Error('Das ist keine PhotoPairs-Datei.');
   const index = cleanIndex(JSON.parse(new TextDecoder().decode(files.get(INDEX))));
-  const blobs = new Map();
+  const images = new Map();
   for (const p of index.photos) {
     const data = files.get(photoName(p.id));
-    if (data?.[0] === 0xff && data[1] === 0xd8) blobs.set(p.id, new Blob([data], { type: 'image/jpeg' })); // nur JPEG
+    if (data?.[0] === 0xff && data[1] === 0xd8) images.set(p.id, data.slice().buffer); // nur JPEG
   }
-  return store.restore(index, blobs);
+  return store.restore(index, images);
 }

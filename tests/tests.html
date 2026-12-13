@@ -121,6 +121,17 @@ await test('Datei: sichern, woanders öffnen, erneut öffnen ändert nichts, bes
   });
 });
 
+await test('Fotos bleiben lesbar, auch wenn der Ausschnitt oft geändert wird (Safari)', async () => {
+  await on('pruef-a', async () => {
+    const id = await P.addCollection('Oft'); const colors = ['red', 'blue', 'green', 'yellow', 'pink', 'teal'];
+    await P.addPhotos(id, await Promise.all(colors.map((c) => picture(c))));
+    for (let round = 0; round < 4; round++) {
+      for (const p of await P.listPhotos(id)) { await createImageBitmap(p.blob); await P.cropPhoto(p.id, round * 10, 50); }
+    }
+    for (const p of await P.listPhotos(id)) eq((await createImageBitmap(p.blob)).height, 800);
+    await P.deleteCollection(id);
+  });
+});
 await test('Stand aus Version 1 wird übernommen', async () => {
   await new Promise((ok, no) => {
     const r = indexedDB.open('pruef-v1', 1);
@@ -128,10 +139,11 @@ await test('Stand aus Version 1 wird übernommen', async () => {
       const c = r.result.createObjectStore('collections', { keyPath: 'id', autoIncrement: true });
       const p = r.result.createObjectStore('photos', { keyPath: 'id', autoIncrement: true }); p.createIndex('collection', 'collection');
       c.add({ name: 'Alt', created: 5 }); p.add({ collection: 1, blob: new Blob(['x']), hash: 'h', x: 30, y: 50, created: 6 });
+      p.add({ collection: 1, blob: new Blob([]), hash: 'leer', x: 50, y: 50, created: 7 }); // unlesbar: wird entfernt, aber nicht als gelöscht vermerkt
     };
     r.onsuccess = () => { r.result.close(); ok(); }; r.onerror = no;
   });
-  await on('pruef-v1', async () => { eq(await names(), ['Alt:1']); eq((await P.getIndex()).photos[0].x, 30); });
+  await on('pruef-v1', async () => { eq(await names(), ['Alt:1']); const [p] = (await P.getIndex()).photos; eq([p.x, await (await P.getBlob(p.id)).text()], [30, 'x']); eq([P.damaged.count, (await P.getIndex()).deleted], [1, []]); });
 });
 
 // Nachgebaute Dropbox im Arbeitsspeicher

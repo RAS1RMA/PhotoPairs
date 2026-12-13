@@ -22,11 +22,11 @@ function h(tag, props = {}, ...children) {
 }
 
 let toastTimer;
-function toast(text, stay = false) {
+function toast(text, stay = false, ms = 4000) {
   toastEl.textContent = text;
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
-  if (!stay) toastTimer = setTimeout(() => toastEl.classList.remove('show'), 4000);
+  if (!stay) toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
 }
 
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -418,6 +418,10 @@ window.addEventListener('hashchange', () => { window.scrollTo(0, 0); toastEl.cla
 // iPad als App: oben Platz für Unschärfe-Verlauf und Fensterknöpfe von iPadOS lassen (siehe app.css, .ipad-app)
 if (navigator.maxTouchPoints > 1 && /iPad|Macintosh/.test(navigator.userAgent)
   && (navigator.standalone || matchMedia('(display-mode: standalone)').matches)) document.documentElement.classList.add('ipad-app');
-route().then(sync.init);
+route().then(() => {
+  const n = store.damaged.count;
+  if (n) toast(`${count(n, 'Foto war', 'Fotos waren')} durch einen Fehler in Safari beschädigt und ${n === 1 ? 'wurde' : 'wurden'} entfernt. Was nach einem Dropbox-Abgleich noch fehlt, füge bitte neu hinzu.`, false, 12000);
+  return sync.init();
+});
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Offline-Betrieb nicht verfügbar', e));

@@ -3,6 +3,8 @@
 //
 // Sammlung: { id, name, created, changed }
 // Foto:     { id, collection, blob, hash, x, y, created, changed }   x/y = Ausschnitt in Prozent (50/50 = Mitte)
+// In der Datenbank liegt das Bild als reine Bytes (data: ArrayBuffer), nicht als Blob: Safari verliert Blobs,
+// wenn ein Eintrag geändert und neu gespeichert wird. Nach außen liefert dieses Modul weiterhin blob.
 // Gelöschtes wird vermerkt, damit der Abgleich es nicht wieder zurückholt.
 import { newId, cleanPhoto, cleanCollection, mergeIndex } from './merge.js';
 
@@ -34,7 +36,7 @@ function db() {
     };
     req.onsuccess = () => {
       req.result.onversionchange = () => { req.result.close(); dbPromise = undefined; };
-      resolve(req.result);
+      toBytes(req.result).then(() => resolve(req.result), reject);
     };
     req.onblocked = () => reject(new Error('PhotoPairs ist noch in einem anderen Fenster offen.'));
     req.onerror = () => reject(req.error);
@@ -52,6 +54,30 @@ async function renumber(tx) {
   collections.forEach((c) => cs.add({ ...c, id: ids.get(c.id), changed: c.created }));
   photos.forEach((p) => ps.add({ ...p, id: newId(), collection: ids.get(p.collection), changed: p.created }));
 }
+
+// Bis 0.3.1 lagen die Bilder als Blob in der Datenbank: einmalig umwandeln. Nicht mehr lesbare Bilder werden entfernt,
+// aber nicht als gelöscht vermerkt, damit der Dropbox-Abgleich sie wieder holen kann.
+export const damaged = { count: 0 };
+async function toBytes(d) {
+  const store = (name, mode) => d.transaction(name, mode).objectStore(name);
+  if (await ask(store('kv', 'readonly').get('bytes'))) return;
+  for (const id of await ask(store('photos', 'readonly').getAllKeys())) {
+    const { blob } = await ask(store('photos', 'readonly').get(id)) ?? {};
+    if (!blob) continue;
+    let data = null;
+    for (let attempt = 0; attempt < 3 && !data; attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, 300));
+      data = await blob.arrayBuffer().catch(() => null);
+    }
+    const photos = store('photos', 'readwrite');
+    const { blob: _, ...rest } = await ask(photos.get(id)) ?? {};
+    if (!rest.id) continue;
+    if (data?.byteLength) await ask(photos.put({ ...rest, data }));
+    else { await ask(photos.delete(id)); damaged.count++; }
+  }
+  await ask(store('kv', 'readwrite').put(true, 'bytes'));
+}
+const toBlob = (data) => new Blob([data], { type: 'image/jpeg' });
 
 // Führt work in einer Transaktion aus; fertig, sobald alles gespeichert ist. In work nur auf ask(...) warten.
 async function run(mode, work) {
@@ -78,7 +104,8 @@ export const setValue = (key, value) => run('readwrite', (s) => ask(s('kv').put(
 const inOrder = (list) => list.sort((a, b) => a.created - b.created);
 export const listCollections = async () => inOrder(await run('readonly', (s) => ask(s('collections').getAll())));
 export const getCollection = (id) => run('readonly', (s) => ask(s('collections').get(id)));
-export const listPhotos = async (collection) => inOrder(await run('readonly', (s) => ask(s('photos').index('collection').getAll(collection))));
+export const listPhotos = async (collection) => inOrder(await run('readonly', (s) => ask(s('photos').index('collection').getAll(collection))))
+  .map(({ data, ...photo }) => ({ ...photo, blob: toBlob(data) }));
 
 export async function addCollection(name) {
   const now = Date.now(), id = newId();
@@ -125,7 +152,10 @@ async function readIndex(s) {
   };
 }
 export const getIndex = () => run('readonly', readIndex);
-export const getBlob = async (id) => (await run('readonly', (s) => ask(s('photos').get(id))))?.blob;
+export async function getBlob(id) {
+  const photo = await run('readonly', (s) => ask(s('photos').get(id)));
+  return photo && toBlob(photo.data);
+}
 
 // Übernimmt einen fremden Stand. Fotos ohne Bilddaten kommen erst mit putSynced() dazu.
 // Liefert true, wenn sich hier etwas geändert hat.
@@ -148,14 +178,17 @@ export const applyIndex = (remote) => run('readwrite', async (s) => {
   return touched;
 });
 
-export const putSynced = (photo, blob) => run('readwrite', async (s) => {
-  if (await ask(s('deleted').get(photo.id)) || !await ask(s('collections').get(photo.collection))) return;
-  s('photos').put({ ...photo, blob });
-});
+export async function putSynced(photo, blob) {
+  const data = await blob.arrayBuffer();
+  await run('readwrite', async (s) => {
+    if (await ask(s('deleted').get(photo.id)) || !await ask(s('collections').get(photo.collection))) return;
+    s('photos').put({ ...photo, data });
+  });
+}
 
 // Ergänzt Sammlungen aus einer Sicherung: Vorhandenes bleibt, Fehlendes kommt dazu, Gelöschtes wird neu angelegt.
-// blobs: Map Foto-Kennung → Blob. Liefert { collections, added, duplicates }.
-export async function restore(index, blobs) {
+// images: Map Foto-Kennung → ArrayBuffer. Liefert { collections, added, duplicates }.
+export async function restore(index, images) {
   const now = Date.now();
   const result = await run('readwrite', async (s) => {
     const r = { collections: 0, added: 0, duplicates: 0 };
@@ -168,10 +201,10 @@ export async function restore(index, blobs) {
         r.collections++;
       }
       const known = new Set((await ask(s('photos').index('collection').getAll(id))).map((p) => p.hash));
-      for (const p of index.photos.filter((q) => q.collection === c.id && blobs.has(q.id))) {
+      for (const p of index.photos.filter((q) => q.collection === c.id && images.has(q.id))) {
         if (known.has(p.hash)) { r.duplicates++; continue; }
         known.add(p.hash);
-        s('photos').put({ ...p, id: await free('photos', p.id), collection: id, blob: blobs.get(p.id), changed: now });
+        s('photos').put({ ...p, id: await free('photos', p.id), collection: id, data: images.get(p.id), changed: now });
         r.added++;
       }
     }
@@ -192,18 +225,18 @@ export async function addPhotos(collection, files, onProgress = () => {}) {
   let done = 0, last = 0;
   for (const file of files) {
     onProgress(++done, files.length);
-    let hash, blob;
+    let hash, data;
     try {
       hash = fingerprint(new Uint8Array(await file.arrayBuffer()));
       if (known.has(hash)) { result.duplicates++; continue; }
-      blob = await shrink(file);
+      data = await (await shrink(file)).arrayBuffer();
     } catch {
       result.failed++;
       continue;
     }
     const now = Math.max(Date.now(), last + 1); // Reihenfolge der Auswahl behalten
     last = now;
-    await run('readwrite', (s) => ask(s('photos').add({ id: newId(), collection, blob, hash, x: 50, y: 50, created: now, changed: now })));
+    await run('readwrite', (s) => ask(s('photos').add({ id: newId(), collection, data, hash, x: 50, y: 50, created: now, changed: now })));
     known.add(hash);
     result.added++;
   }

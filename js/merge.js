@@ -1,5 +1,5 @@
 // Verzeichnis aller Sammlungen und Fotos (ohne Bilddaten) und das Zusammenführen zweier Stände.
-// { collections: [{ id, name, created, changed }],
+// { collections: [{ id, name, created, changed, pos, posAt }], (pos/posAt nur, wenn von Hand angeordnet)
 //   photos: [{ id, collection, hash, x, y, zoom, created, changed }],
 //   deleted: [[id, Zeitpunkt]] }
 const isId = (v) => typeof v === 'string' && /^[0-9a-z]{8,64}$/.test(v);
@@ -11,7 +11,10 @@ const byId = (a, b) => (a.id < b.id ? -1 : 1);
 
 export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
 
-export const cleanCollection = (c) => ({ id: c.id, name: String(c.name ?? '').trim().slice(0, 40) || 'Ohne Namen', created: number(c.created), changed: number(c.changed) });
+export const cleanCollection = (c) => ({
+  id: c.id, name: String(c.name ?? '').trim().slice(0, 40) || 'Ohne Namen', created: number(c.created), changed: number(c.changed),
+  ...(number(c.posAt) > 0 && { pos: number(c.pos), posAt: c.posAt }),
+});
 export const cleanPhoto = (p) => ({ id: p.id, collection: p.collection, hash: String(p.hash ?? p.id).slice(0, 80), x: percent(p.x), y: percent(p.y), zoom: zoomed(p.zoom), created: number(p.created), changed: number(p.changed) });
 
 // Fremde Daten (Dropbox, Sicherungsdatei) auf das erwartete Format bringen.
@@ -40,7 +43,13 @@ export function mergeIndex(a, b) {
     }
     return [...map.values()].filter((e) => !deleted.has(e.id)).sort(byId);
   };
-  const collections = newest([...a.collections, ...b.collections].map(cleanCollection));
+  // Der Platz wird getrennt vom Namen abgeglichen: Anordnen und Umbenennen auf zwei Geräten stören sich nicht.
+  const all = [...a.collections, ...b.collections].map(cleanCollection), places = new Map();
+  for (const { id, pos, posAt } of all) {
+    const old = places.get(id);
+    if (posAt && (!old || posAt > old.posAt || (posAt === old.posAt && pos > old.pos))) places.set(id, { pos, posAt });
+  }
+  const collections = newest(all.map(({ pos, posAt, ...c }) => c)).map((c) => ({ ...c, ...places.get(c.id) }));
   const alive = new Set(collections.map((c) => c.id));
   const seen = new Set();
   const photos = newest([...a.photos, ...b.photos].map(cleanPhoto)).filter((p) => {

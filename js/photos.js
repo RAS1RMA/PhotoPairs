@@ -1,7 +1,7 @@
 // Fotoablage. Nur dieses Modul weiß, wo Sammlungen und Fotos liegen (derzeit IndexedDB auf dem Gerät).
 // Soll die Ablage später woanders sein, wird nur diese Datei ersetzt.
 //
-// Sammlung: { id, name, created, changed }
+// Sammlung: { id, name, created, changed, pos, posAt }; pos = eigene Reihenfolge, posAt = Zeitpunkt des Anordnens
 // Foto:     { id, collection, blob, hash, x, y, zoom, created, changed }
 //           x/y = Ausschnitt in Prozent (50/50 = Mitte), zoom = 1 (ganzes Foto) bis 3
 // In der Datenbank liegt das Bild als reine Bytes (data: ArrayBuffer), nicht als Blob: Safari verliert Blobs,
@@ -103,7 +103,9 @@ export const getValue = (key) => run('readonly', (s) => ask(s('kv').get(key)));
 export const setValue = (key, value) => run('readwrite', (s) => ask(s('kv').put(value, key)));
 
 const inOrder = (list) => list.sort((a, b) => a.created - b.created);
-export const listCollections = async () => inOrder(await run('readonly', (s) => ask(s('collections').getAll())));
+// Eigene Reihenfolge; noch nicht angeordnete Sammlungen kommen ans Ende.
+export const listCollections = async () => inOrder(await run('readonly', (s) => ask(s('collections').getAll())))
+  .sort((a, b) => (a.pos ?? 1e9) - (b.pos ?? 1e9));
 export const getCollection = (id) => run('readonly', (s) => ask(s('collections').get(id)));
 export const listPhotos = async (collection) => inOrder(await run('readonly', (s) => ask(s('photos').index('collection').getAll(collection))))
   .map(({ data, ...photo }) => ({ ...photo, blob: toBlob(data) }));
@@ -125,6 +127,15 @@ async function update(store, id, values) {
 }
 export const renameCollection = (id, name) => update('collections', id, { name });
 export const cropPhoto = (id, x, y, zoom = 1) => update('photos', id, { x, y, zoom });
+
+export async function orderCollections(ids) {
+  await run('readwrite', async (s) => {
+    const all = await ask(s('collections').getAll());
+    const posAt = Math.max(Date.now(), ...all.map((c) => (c.posAt ?? 0) + 1));
+    for (const c of all) if (ids.includes(c.id)) s('collections').put({ ...c, pos: ids.indexOf(c.id), posAt });
+  });
+  changed();
+}
 
 function drop(s, store, id, at = Date.now()) {
   s(store).delete(id);
@@ -194,11 +205,13 @@ export async function restore(index, images) {
   const result = await run('readwrite', async (s) => {
     const r = { collections: 0, added: 0, duplicates: 0 };
     const free = async (store, id) => (await ask(s('deleted').get(id)) || await ask(s(store).get(id)) ? newId() : id);
-    for (const c of index.collections) {
+    // Wer hier schon angeordnet hat, behält seine Reihenfolge; Neues kommt ans Ende.
+    const ordered = (await ask(s('collections').getAll())).some((c) => c.posAt);
+    for (const { pos, posAt, ...c } of index.collections) {
       let id = c.id;
       if (!await ask(s('collections').get(id))) {
         id = await free('collections', id);
-        s('collections').put({ ...c, id, changed: now });
+        s('collections').put({ ...c, ...(posAt && !ordered && { pos, posAt }), id, changed: now });
         r.collections++;
       }
       const known = new Set((await ask(s('photos').index('collection').getAll(id))).map((p) => p.hash));

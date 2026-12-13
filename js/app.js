@@ -165,31 +165,146 @@ sync.onStatus(() => {
   if (line) line.textContent = syncText();
 });
 sync.onRemoteData(() => { // Spiel, offene Dialoge und Einstellungen nicht stören
+  if (document.body.classList.contains('sorting')) { missedRoute = true; return; }
   if (!document.querySelector('dialog') && !/^#\/(spiel|einstellungen)/.test(location.hash)) route();
 });
 
 // ---- Start: Sammlungen ----
+const SORTS = {
+  own: ['Eigene Reihenfolge', null],
+  abc: ['ABC', (a, b) => a.name.localeCompare(b.name, 'de', { numeric: true })],
+  new: ['Zuletzt angelegt', (a, b) => b.created - a.created],
+};
+const HOLD_MS = 350; // so lange gedrückt halten, bis sich eine Sammlung löst
+let missedRoute = false; // während des Ziehens kam etwas aus dem Abgleich
+
+// Sammlungen mit Finger, Stift oder Maus umordnen: kurz halten, dann ziehen. Während des Ziehens bleiben die
+// Elemente im Dokument an ihrem Platz (nur CSS „order“), sonst verliert Safari die Berührung.
+function makeSortable(list, onDone) {
+  let drag = null, timer, frame, moved = false;
+  const items = [...list.children];
+  let order = [...items];
+  const arrange = () => order.forEach((li, i) => { li.style.order = i; });
+  const place = () => { // Lage in der Liste, ohne laufende Bewegungen
+    const box = list.getBoundingClientRect(), { li, dx, dy, x, y } = drag;
+    // in der Liste bleiben, sonst wächst die Seite beim Mitrollen immer weiter
+    const left = Math.max(0, Math.min(x - box.left - dx, list.offsetWidth - li.offsetWidth));
+    const top = Math.max(0, Math.min(y - box.top - dy, list.offsetHeight - li.offsetHeight));
+    const away = (o) => Math.hypot(left + li.offsetWidth / 2 - o.offsetLeft - o.offsetWidth / 2, top + li.offsetHeight / 2 - o.offsetTop - o.offsetHeight / 2);
+    const over = order.reduce((best, o) => (away(o) < away(best) ? o : best), li);
+    if (over !== li) {
+      const before = new Map(order.map((o) => [o, [o.offsetLeft, o.offsetTop]]));
+      const to = order.indexOf(over);
+      order = order.filter((o) => o !== li);
+      order.splice(to, 0, li);
+      arrange();
+      for (const [o, [l, t]] of before) if (o !== li && (l !== o.offsetLeft || t !== o.offsetTop)) o.animate([{ transform: `translate(${l - o.offsetLeft}px, ${t - o.offsetTop}px)` }, { transform: 'none' }], { duration: 180, easing: 'ease-out' });
+    }
+    li.style.transform = `translate(${left - li.offsetLeft}px, ${top - li.offsetTop}px) scale(1.05)`;
+  };
+  const scroll = () => { // am oberen und unteren Rand mitrollen
+    const edge = 80, { y } = drag;
+    const by = y < edge ? y - edge : y > innerHeight - edge ? y - innerHeight + edge : 0;
+    if (by) { window.scrollBy(0, by / 6); place(); }
+    frame = requestAnimationFrame(scroll);
+  };
+  const lift = () => {
+    clearTimeout(timer);
+    moved = drag.active = true;
+    document.body.classList.add('sorting');
+    drag.li.classList.add('lifted');
+    place();
+    frame = requestAnimationFrame(scroll);
+  };
+  const end = (keep) => {
+    clearTimeout(timer);
+    if (!drag) return;
+    const { li, active, start } = drag;
+    drag = null;
+    if (!active) return;
+    cancelAnimationFrame(frame);
+    document.body.classList.remove('sorting');
+    li.classList.remove('lifted');
+    li.style.transform = '';
+    const differs = keep && order.some((o, i) => o !== start[i]);
+    if (!keep) order = start;
+    order.forEach((o) => { o.style.order = ''; });
+    const top = window.scrollY;
+    if (differs) list.append(...order);
+    window.scrollTo(0, top); // das Umhängen setzt die Seite sonst zurück
+    onDone(differs ? order.map((o) => items.indexOf(o)) : null);
+  };
+  const on = (target, type, fn, options) => {
+    target.addEventListener(type, fn, options);
+    cleanup.push(() => target.removeEventListener(type, fn, options));
+  };
+  on(list, 'pointerdown', (e) => {
+    const li = e.target.closest('li');
+    if (!li || !e.isPrimary || e.button) return;
+    moved = false;
+    const box = li.getBoundingClientRect();
+    drag = { li, id: e.pointerId, x: e.clientX, y: e.clientY, fromX: e.clientX, fromY: e.clientY, dx: e.clientX - box.left, dy: e.clientY - box.top, start: [...order], active: false };
+    clearTimeout(timer);
+    timer = setTimeout(lift, HOLD_MS);
+  });
+  on(document, 'pointermove', (e) => {
+    if (e.pointerId !== drag?.id) return;
+    drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.active) place();
+    else if (Math.hypot(e.clientX - drag.fromX, e.clientY - drag.fromY) > 8) {
+      if (e.pointerType === 'mouse') lift(); else end(false); // Finger: das ist Scrollen
+    }
+  });
+  on(document, 'pointerup', (e) => { if (e.pointerId === drag?.id) end(true); });
+  on(document, 'pointercancel', (e) => { if (e.pointerId === drag?.id) end(false); });
+  on(document, 'keydown', (e) => { if (e.key === 'Escape') end(false); });
+  on(list, 'touchmove', (e) => { if (drag?.active) e.preventDefault(); }, { passive: false }); // nicht scrollen
+  on(list, 'contextmenu', (e) => { if (drag) e.preventDefault(); });
+  on(list, 'click', (e) => { if (moved) { e.preventDefault(); moved = false; } }, true); // Loslassen ist kein Antippen
+  cleanup.push(() => end(false));
+}
+
 async function homeView(alive) {
+  missedRoute = false;
   const collections = await store.listCollections();
+  const sort = SORTS[read('sort', 'own')] ? read('sort', 'own') : 'own';
+  if (SORTS[sort][1]) collections.sort(SORTS[sort][1]);
   const sets = await Promise.all(collections.map((c) => store.listPhotos(c.id)));
   if (!alive()) return;
   const create = async () => {
     const name = await askName('Neue Sammlung');
     if (name) location.hash = `#/sammlung/${await store.addCollection(name)}`;
   };
+  const sortable = sort === 'own' && collections.length > 1;
+  const list = h('ul', { className: sortable ? 'collections sortable' : 'collections' }, collections.map((c, i) => h('li', {},
+    h('a', { href: `#/sammlung/${c.id}`, draggable: false },
+      h('div', { className: 'cover' }, Array.from({ length: 4 }, (_, k) => h('span', { className: sets[i][k] ? '' : 'back' }, sets[i][k] && photoImg(sets[i][k])))),
+      h('strong', {}, c.name), h('small', {}, count(sets[i].length, 'Foto', 'Fotos'))))));
   view.replaceChildren(
     h('header', {}, h('h1', {}, 'PhotoPairs'), h('a', { href: '#/einstellungen', className: 'link' }, 'Einstellungen'), collections.length > 0 && h('button', { onclick: create }, 'Neue Sammlung')),
     ...(sync.connected() ? [h('p', { id: 'syncLine', className: 'hint' }, syncText())] : []),
+    collections.length > 1 && h('div', { className: 'sort' },
+      h('label', {}, 'Sortieren: ', h('select', { onchange: (e) => { write('sort', e.target.value); route(); } },
+        Object.entries(SORTS).map(([value, [label]]) => h('option', { value, selected: value === sort }, label)))),
+      sortable && h('span', { className: 'hint' }, 'Zum Verschieben kurz gedrückt halten, dann ziehen.')) || '',
     collections.length
-      ? h('ul', { className: 'collections' }, collections.map((c, i) => h('li', {},
-        h('a', { href: `#/sammlung/${c.id}` },
-          h('div', { className: 'cover' }, Array.from({ length: 4 }, (_, k) => h('span', { className: sets[i][k] ? '' : 'back' }, sets[i][k] && photoImg(sets[i][k])))),
-          h('strong', {}, c.name), h('small', {}, count(sets[i].length, 'Foto', 'Fotos'))))))
+      ? list
       : h('section', { className: 'empty' },
         h('div', { className: 'fan', ariaHidden: 'true' }, h('span', { className: 'back' }), h('span', { className: 'back' })),
         h('h2', {}, 'Finde die Paare in deinen Fotos'),
         h('p', {}, 'Lege eine Sammlung an und füge Fotos hinzu, am besten 6 oder mehr. Es wird nichts ins Internet geladen, außer du schaltest den Dropbox-Abgleich ein.'),
         h('div', { className: 'actions center' }, h('button', { onclick: create }, 'Erste Sammlung anlegen'), openBackupButton())));
+  if (!sortable) return;
+  makeSortable(list, async (next) => {
+    try {
+      if (next) await store.orderCollections(next.map((i) => collections[i].id));
+    } catch (err) {
+      console.error(err);
+      toast('Die Reihenfolge konnte nicht gespeichert werden.');
+      missedRoute = true;
+    }
+    if (missedRoute && alive()) { missedRoute = false; route(); }
+  });
 }
 
 // Erklärt, warum Fotos nicht übernommen wurden und was man tun kann.

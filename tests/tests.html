@@ -116,6 +116,13 @@ await test('Zusammenführen: spätere Änderung gewinnt, Löschen bleibt, Doppel
   eq(M.mergeIndex(m, a), m);
   eq([M.cleanPhoto({ id: 'a' }).zoom, M.cleanPhoto({ id: 'a', zoom: 99 }).zoom], [1, 3]);
 });
+await test('Eigene Reihenfolge: unabhängig vom Umbenennen, spätere gewinnt, alte Versionen löschen sie nicht', () => {
+  const a = idx({ collections: [{ ...C('sammlung1', 1, 'alt'), pos: 1, posAt: 9 }] }), b = idx({ collections: [C('sammlung1', 5, 'neu')] }), c = idx({ collections: [{ ...C('sammlung1', 1, 'alt'), pos: 4, posAt: 12 }] });
+  const want = { ...C('sammlung1', 5, 'neu'), pos: 1, posAt: 9 };
+  eq([M.mergeIndex(a, b).collections, M.mergeIndex(b, a).collections], [[want], [want]]);
+  eq(M.mergeIndex(M.mergeIndex(c, b), a).collections, [{ ...want, pos: 4, posAt: 12 }]);
+  eq(Object.keys(M.cleanCollection(C('sammlung1'))), ['id', 'name', 'created', 'changed']);
+});
 const drop = (name) => new Promise((ok) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = ok; });
 const on = async (name, fn) => { P.useDatabase(name); return fn(); };
 const names = async () => Promise.all((await P.listCollections()).map(async (c) => `${c.name}:${(await P.listPhotos(c.id)).length}`));
@@ -212,6 +219,27 @@ await test('Dropbox: gleichzeitig gespeichert und dasselbe Foto auf beiden Gerä
   const a = await on('pruef-a', P.getIndex), b = await on('pruef-b', P.getIndex);
   eq(a, b); eq([a.photos.length, a.collections.length], [3, 2]);
   eq([...cloud.keys()].filter((k) => k.startsWith('/fotos/')).length, 3);
+});
+await test('Dropbox: eigene Reihenfolge kommt an, Neues ans Ende, auch aus einer Datei', async () => {
+  await drop('pruef-a'); await drop('pruef-b'); cloud.clear();
+  const list = async () => (await P.listCollections()).map((c) => c.name);
+  const file = await device('pruef-a', async () => {
+    const ids = []; for (const n of ['Eins', 'Zwei', 'Drei']) { ids.push(await P.addCollection(n)); await new Promise((r) => setTimeout(r, 3)); }
+    eq(await list(), ['Eins', 'Zwei', 'Drei']);
+    await P.orderCollections([ids[2], ids[0], ids[1]]);
+    await P.renameCollection(ids[0], 'Eins!');
+    return B.makeFile(ids[2]);
+  });
+  await device('pruef-b');
+  await on('pruef-b', async () => {
+    eq(await list(), ['Drei', 'Eins!', 'Zwei']);
+    await P.addCollection('Vier'); await P.deleteCollection((await P.listCollections())[0].id);
+    await B.openFile(file);
+    eq((await list()).slice(0, 2), ['Eins!', 'Zwei']); eq((await list()).length, 4);
+  });
+  await device('pruef-b'); await device('pruef-a');
+  eq(await on('pruef-a', list), await on('pruef-b', list));
+  const before = uploads; await device('pruef-b'); await device('pruef-a'); eq(uploads, before);
 });
 window.fetch = realFetch;
 out.textContent += failed ? `\n${failed} fehlgeschlagen` : '\nAlles in Ordnung';

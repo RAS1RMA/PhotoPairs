@@ -120,3 +120,7 @@ dialog .zoom input { flex: 1; margin: 0; padding: 0; border: 0; background: none
 
 #toast { position: fixed; left: 50%; bottom: calc(1.2rem + env(safe-area-inset-bottom)); transform: translate(-50%, 200%); width: max-content; max-width: calc(100vw - 2rem); pointer-events: none; padding: .7rem 1.1rem; border-radius: 10px; background: var(--text); color: var(--bg); transition: transform .25s; visibility: hidden; }
 #toast.show { transform: translate(-50%, 0); visibility: visible; }
+
+.update-bar { position: fixed; left: 50%; bottom: calc(1rem + env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 2rem); z-index: 10; box-shadow: 0 4px 18px rgb(5 15 22 / .35); }
+body:has(.update-bar) #toast { bottom: calc(5rem + env(safe-area-inset-bottom)); }
+.playing .update-bar { display: none; }

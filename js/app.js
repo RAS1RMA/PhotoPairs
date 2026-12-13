@@ -456,4 +456,23 @@ route().then(() => {
   return sync.init();
 });
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Offline-Betrieb nicht verfügbar', e));
+// ---- Offline-Betrieb und Updates ----
+if ('serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker;
+  let installed = Boolean(sw.controller); // beim allerersten Start ist die Übernahme kein Update
+  sw.addEventListener('controllerchange', () => {
+    if (installed) showUpdate();
+    installed = true;
+  });
+  sw.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    const check = () => { if (!document.hidden) reg.update().catch(() => { /* offline: nächstes Mal */ }); };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('online', check);
+    setInterval(check, 30 * 60 * 1000); // falls das Programm lange offen bleibt
+  }).catch((e) => console.warn('Offline-Betrieb nicht verfügbar', e));
+}
+// Während eines Spiels bleibt die Leiste verborgen (app.css), denn Neuladen beendet das Spiel.
+function showUpdate() {
+  if (document.querySelector('.update-bar')) return;
+  document.body.append(h('button', { className: 'update-bar', onclick: () => location.reload() }, 'Neue Version verfügbar – tippen zum Aktualisieren'));
+}

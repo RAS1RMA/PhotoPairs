@@ -1,7 +1,7 @@
 // Service Worker: Programmdateien zwischenspeichern, damit das Spiel offline startet.
 // Bei jeder neuen Version VERSION erhöhen. Fotos liegen nicht hier, sondern in der Datenbank.
 const PREFIX = 'photopairs-';
-const VERSION = `${PREFIX}v0.4.0`;
+const VERSION = `${PREFIX}v0.5.0`;
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/game.js', 'js/photos.js',
@@ -10,7 +10,7 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 // Nur eigene alte Zwischenspeicher löschen: Unter derselben Adresse können andere Programme liegen.
 self.addEventListener('activate', (e) => {

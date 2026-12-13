@@ -6,7 +6,7 @@ import * as sync from './sync.js';
 
 const view = document.getElementById('view');
 const toastEl = document.getElementById('toast');
-const MISS_MS = 1200; // so lange bleiben zwei ungleiche Karten sichtbar
+const MISS_MS = 600; // so lange je Karte bleibt ein Fehlversuch sichtbar
 let cleanup = []; // wird beim Verlassen einer Ansicht abgearbeitet
 let visit = 0;
 
@@ -315,7 +315,7 @@ function playPanel(id, available) {
   best, h('button', { className: 'big' }, 'Spielen'));
   function showInfo() {
     const { group, size, players } = chosen();
-    rule.textContent = group === 2 ? '' : `Jedes Foto liegt ${group === 3 ? 'dreimal' : 'viermal'} auf dem Tisch. Decke weiter auf, solange es passt. Beim ersten falschen Foto werden alle wieder umgedreht.`;
+    rule.textContent = group === 2 ? '' : `Jedes Foto liegt ${group === 3 ? 'dreimal' : 'viermal'} auf dem Tisch. Du deckst pro Zug ${group === 3 ? 'drei' : 'vier'} Karten auf. Sind alle gleich, bleiben sie offen.`;
     const b = read('best', {})[bestKey(group, size)];
     best.textContent = players === 1 && b ? `Bestwerte: ${count(b.moves, 'Zug', 'Züge')}, ${clock(b.time)} Minuten` : '';
   }
@@ -438,7 +438,7 @@ async function gameView(alive, id, size, players, group) {
     if (result === 'ignored') return;
     if (!running) { running = true; lastTick = performance.now(); }
     paint();
-    if (result === 'miss') missTimer = setTimeout(() => { resolveMiss(game); paint(); }, MISS_MS);
+    if (result === 'miss') missTimer = setTimeout(() => { resolveMiss(game); paint(); }, MISS_MS * group);
     if (isOver(game)) { running = false; endTimer = setTimeout(finish, 900); }
   }
 

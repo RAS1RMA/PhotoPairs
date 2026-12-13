@@ -28,7 +28,7 @@ export function createGame(photoIds, { group = 2, players = 1, rng = Math.random
   };
 }
 
-// Man deckt auf, bis die Gruppe voll ist ('match') oder ein Foto nicht passt ('miss'); beides zählt als ein Zug.
+// Ein Zug sind immer so viele Karten, wie zur Gruppe gehören (2, 3 oder 4). Danach: alle gleich ('match') oder nicht ('miss').
 // Nach 'miss' bleiben die Karten offen und alles ist gesperrt, bis resolveMiss() aufgerufen wird.
 export function flip(game, i) {
   const card = game.cards[i];
@@ -36,14 +36,14 @@ export function flip(game, i) {
   card.state = 'up';
   game.open.push(i);
   if (game.open.length === 1) return 'first';
-  if (card.photo !== game.cards[game.open[0]].photo) {
-    game.moves++;
+  if (game.open.length < game.group) return 'more';
+  game.moves++;
+  const turned = game.open.map((k) => game.cards[k]);
+  if (turned.some((c) => c.photo !== card.photo)) {
     game.locked = true;
     return 'miss';
   }
-  if (game.open.length < game.group) return 'more';
-  game.moves++;
-  for (const c of game.open.map((k) => game.cards[k])) { c.state = 'found'; c.by = game.current; }
+  for (const c of turned) { c.state = 'found'; c.by = game.current; }
   game.scores[game.current]++;
   game.open = [];
   return 'match';

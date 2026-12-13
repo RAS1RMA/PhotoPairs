@@ -48,20 +48,23 @@ await test('dieselbe, gefundene oder fehlende Karte wird ignoriert', () => {
   G.flip(g, 0); eq(G.flip(g, 0), 'ignored');
   G.flip(g, 1); eq([G.flip(g, 0), G.flip(g, 99), g.moves], ['ignored', 'ignored', 1]);
 });
-await test('Drillinge und Vierlinge: aufdecken, solange es passt', () => {
+await test('Drillinge und Vierlinge: pro Zug immer drei oder vier Karten', () => {
   for (const group of [3, 4]) {
     const g = G.createGame([1, 2], { players: 2, group });
     eq(g.cards.map((c) => c.photo).sort(), [1, 2].flatMap((id) => Array(group).fill(id)));
     g.cards.sort((a, b) => a.photo - b.photo);
-    // Fehler bei der zweiten und bei der letzten Karte
-    eq([G.flip(g, 0), G.flip(g, group), G.flip(g, 1)], ['first', 'miss', 'ignored']);
+    const turn = (...cards) => cards.map((i) => G.flip(g, i));
+    const steps = (last) => ['first', ...Array(group - 2).fill('more'), last];
+    const all = [...Array(group).keys()];
+    // falsches Foto als zweite und als letzte Karte: der Zug geht immer bis zum Ende
+    eq(turn(0, group, ...all.slice(1, group - 1)), steps('miss'));
+    eq([G.flip(g, group + 1), g.open.length], ['ignored', group]);
     G.resolveMiss(g);
-    eq([g.current, g.moves], [1, 1]);
-    G.flip(g, 0); for (let i = 1; i < group - 1; i++) eq(G.flip(g, i), 'more');
-    G.resolveMiss(g); eq(g.open.length, group - 1); // ohne Fehler bleibt alles offen
+    eq([g.current, g.moves, g.scores, g.cards.every((c) => c.state === 'down')], [1, 1, [0, 0], true]);
+    turn(...all.slice(0, group - 1)); G.resolveMiss(g); eq(g.open.length, group - 1); // Zug noch nicht fertig: bleibt offen
     eq(G.flip(g, group), 'miss'); G.resolveMiss(g);
-    eq([g.current, g.moves, g.scores, g.cards.every((c) => c.state === 'down')], [0, 2, [0, 0], true]);
-    for (const first of [0, group]) for (let i = 0; i < group; i++) eq(G.flip(g, first + i), i === 0 ? 'first' : i < group - 1 ? 'more' : 'match');
+    eq([g.current, g.moves], [0, 2]);
+    eq([turn(...all), turn(...all.map((i) => i + group))], [steps('match'), steps('match')]);
     eq([g.current, g.moves, g.scores, G.isOver(g)], [0, 4, [2, 0], true]);
   }
 });

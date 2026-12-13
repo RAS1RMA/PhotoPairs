@@ -4,6 +4,8 @@
   --text: #14252f;
   --muted: #536773;
   --line: #c6d3da;
+  --edge: #a9bac3;
+  --hover: #d0dbe1;
   --accent: #17405a;
   --on-accent: #fff;
   --danger: #b3372a;
@@ -14,7 +16,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0c161c; --panel: #17252e; --text: #e6eef2; --muted: #9aafba; --line: #31454f;
+    --bg: #0c161c; --panel: #17252e; --text: #e6eef2; --muted: #9aafba; --line: #31454f; --edge: #3d5561; --hover: #050b0e;
     --accent: #f2b84b; --on-accent: #1d1503; --danger: #f08a7b; --back: #1f5575;
   }
 }
@@ -48,10 +50,12 @@ button.big { width: 100%; font-size: 1.15rem; min-height: 54px; }
   repeating-linear-gradient(45deg, transparent 0 8px, rgb(255 255 255 / .09) 8px 10px), repeating-linear-gradient(-45deg, transparent 0 8px, rgb(255 255 255 / .09) 8px 10px);
   box-shadow: inset 0 0 0 3px var(--back), inset 0 0 0 5px var(--back-line); }
 
-.collections { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 1.2rem; }
-.collections a { display: grid; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.collections { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 1rem; }
+.collections a { display: grid; padding: .7rem; border: 1px solid var(--edge); border-radius: 14px; color: inherit; text-decoration: none; overflow-wrap: anywhere; transition: background-color .15s; }
+@media (hover: hover) { .collections a:hover { background: var(--hover); } }
+.collections a:active { background: var(--hover); }
 .cover { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: .5rem; }
-.cover > * { aspect-ratio: 1; border-radius: 8px; min-width: 0; }
+.cover > * { aspect-ratio: 1; border-radius: 8px; min-width: 0; overflow: hidden; isolation: isolate; }
 .empty { text-align: center; max-width: 26rem; margin: 12vh auto 0; }
 .empty p { color: var(--muted); }
 .fan { display: flex; justify-content: center; margin-bottom: 2rem; }
@@ -86,6 +90,8 @@ dialog input { font: inherit; width: 100%; min-height: 44px; margin-top: .8rem; 
 button:disabled { opacity: .5; cursor: default; }
 .crop { width: min(100%, 50vh); aspect-ratio: 1; margin: 0 auto; border-radius: 12px; overflow: hidden; cursor: grab; touch-action: none; }
 .crop:active { cursor: grabbing; }
+.zoom { display: flex; align-items: center; gap: .8rem; margin-top: .8rem; font-weight: 600; }
+dialog .zoom input { flex: 1; margin: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }
 
 .playing main { max-width: none; height: 100%; padding: calc(env(safe-area-inset-top) + .5rem) max(.5rem, env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + .5rem) max(.5rem, env(safe-area-inset-left)); }
 .playing { overflow: hidden; }

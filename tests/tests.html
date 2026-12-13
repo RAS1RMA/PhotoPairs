@@ -92,6 +92,7 @@ await test('Zusammenführen: spätere Änderung gewinnt, Löschen bleibt, Doppel
   eq([m.collections.map((c) => c.name), m.photos.map((p) => p.id), m.deleted.map((d) => d[0])], [['neu'], ['fotoaaaa1', 'fotobbbb3'], ['fotoaaaa2', 'fotobbbb1', 'sammlung2']]);
   eq(M.mergeIndex(b, a), m);
   eq(M.mergeIndex(m, a), m);
+  eq([M.cleanPhoto({ id: 'a' }).zoom, M.cleanPhoto({ id: 'a', zoom: 99 }).zoom], [1, 3]);
 });
 const drop = (name) => new Promise((ok) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = ok; });
 const on = async (name, fn) => { P.useDatabase(name); return fn(); };
@@ -102,7 +103,7 @@ await test('Datei: sichern, woanders öffnen, erneut öffnen ändert nichts, bes
   const file = await on('pruef-a', async () => {
     const id = await P.addCollection('Urlaub/Meer');
     await P.addPhotos(id, [await picture('red'), await picture('blue')]);
-    await P.cropPhoto((await P.listPhotos(id))[0].id, 12, 50);
+    await P.cropPhoto((await P.listPhotos(id))[0].id, 12, 50, 2.5);
     return B.makeFile(id);
   });
   eq(/^Urlaub-Meer \d{4}-\d\d-\d\d\.photopairs$/.test(file.name), true);
@@ -110,7 +111,7 @@ await test('Datei: sichern, woanders öffnen, erneut öffnen ändert nichts, bes
     eq(await B.openFile(file), { collections: 1, added: 2, duplicates: 0 });
     eq(await B.openFile(file), { collections: 0, added: 0, duplicates: 2 });
     const [c] = await P.listCollections(), photos = await P.listPhotos(c.id);
-    eq([c.name, photos[0].x, (await createImageBitmap(photos[1].blob)).height], ['Urlaub/Meer', 12, 800]);
+    eq([c.name, photos[0].x, photos[0].zoom, photos[1].zoom, (await createImageBitmap(photos[1].blob)).height], ['Urlaub/Meer', 12, 2.5, 1, 800]);
     await P.deleteCollection(c.id);
     eq((await B.openFile(file)).added, 2); // Gelöschtes lässt sich aus der Sicherung zurückholen
     eq(await names(), ['Urlaub/Meer:2']);

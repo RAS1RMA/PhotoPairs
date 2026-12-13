@@ -1,4 +1,5 @@
 import { SIZES, shuffle, createGame, flip, resolveMiss, isOver, winners, bestGrid } from './game.js';
+import { MAX_ZOOM } from './merge.js';
 import * as store from './photos.js';
 import * as backup from './backup.js';
 import * as sync from './sync.js';
@@ -37,8 +38,14 @@ function photoImg(photo) {
   const url = URL.createObjectURL(photo.blob);
   cleanup.push(() => URL.revokeObjectURL(url));
   const img = h('img', { src: url, alt: '', draggable: false });
-  img.style.objectPosition = `${photo.x}% ${photo.y}%`;
+  showCrop(img, photo);
   return img;
+}
+// Gleicher Punkt für Ausrichtung und Vergrößerung: x/y bleiben so bei jedem Zoom der Anteil des möglichen Wegs.
+// Das umgebende Element muss überstehende Teile abschneiden.
+function showCrop(img, { x, y, zoom = 1 }) {
+  img.style.objectPosition = img.style.transformOrigin = `${x}% ${y}%`;
+  img.style.transform = zoom > 1 ? `scale(${zoom})` : '';
 }
 
 // Dialog öffnen; liefert den Wert des gedrückten Knopfs ('' bei Abbruch).
@@ -176,7 +183,7 @@ async function homeView(alive) {
     collections.length
       ? h('ul', { className: 'collections' }, collections.map((c, i) => h('li', {},
         h('a', { href: `#/sammlung/${c.id}` },
-          h('div', { className: 'cover' }, Array.from({ length: 4 }, (_, k) => (sets[i][k] ? photoImg(sets[i][k]) : h('span', { className: 'back' })))),
+          h('div', { className: 'cover' }, Array.from({ length: 4 }, (_, k) => h('span', { className: sets[i][k] ? '' : 'back' }, sets[i][k] && photoImg(sets[i][k])))),
           h('strong', {}, c.name), h('small', {}, count(sets[i].length, 'Foto', 'Fotos'))))))
       : h('section', { className: 'empty' },
         h('div', { className: 'fan', ariaHidden: 'true' }, h('span', { className: 'back' }), h('span', { className: 'back' })),
@@ -274,31 +281,56 @@ function playPanel(id, available) {
   return form;
 }
 
-// Ausschnitt verschieben oder Foto entfernen. Liefert true, wenn sich etwas geändert hat.
+// Ausschnitt verschieben und zoomen oder Foto entfernen. Liefert true, wenn sich etwas geändert hat.
 async function editPhoto(photo) {
   const img = photoImg(photo);
-  let { x, y } = photo;
-  let last;
-  const clamp = (v) => Math.min(100, Math.max(0, v));
+  let { x, y, zoom = 1 } = photo;
+  const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
   const move = (dx, dy) => { // Bildpunkte, um die das Bild verschoben wird
-    const box = img.clientWidth;
-    const k = box / Math.min(img.naturalWidth, img.naturalHeight);
+    const box = crop.clientWidth;
+    const k = (box / Math.min(img.naturalWidth, img.naturalHeight)) * zoom;
     const spareX = img.naturalWidth * k - box, spareY = img.naturalHeight * k - box;
-    if (spareX > 1) x = clamp(x - (dx / spareX) * 100);
-    if (spareY > 1) y = clamp(y - (dy / spareY) * 100);
-    img.style.objectPosition = `${x}% ${y}%`;
+    if (spareX > 1) x = clamp(x - (dx / spareX) * 100, 0, 100);
+    if (spareY > 1) y = clamp(y - (dy / spareY) * 100, 0, 100);
+    showCrop(img, { x, y, zoom });
   };
-  const arrows = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] };
+  const setZoom = (value) => {
+    zoom = clamp(value, 1, MAX_ZOOM);
+    slider.value = zoom;
+    showCrop(img, { x, y, zoom });
+  };
+  const slider = h('input', { type: 'range', min: 1, max: MAX_ZOOM, step: 0.01, value: zoom, oninput: () => setZoom(Number(slider.value)) });
+  const keys = {
+    ArrowLeft: () => move(-10, 0), ArrowRight: () => move(10, 0), ArrowUp: () => move(0, -10), ArrowDown: () => move(0, 10),
+    '+': () => setZoom(zoom + 0.1), '-': () => setZoom(zoom - 0.1),
+  };
+  // Ein Finger oder die Maus verschiebt, zwei Finger zoomen.
+  const pointers = new Map();
+  const spread = () => { const [p, q] = [...pointers.values()]; return Math.max(1, Math.hypot(p.x - q.x, p.y - q.y)); };
+  let gestureZoom = 1;
   const crop = h('div', {
-    className: 'crop', tabIndex: 0, role: 'group', ariaLabel: 'Ausschnitt, mit den Pfeiltasten verschieben',
-    onpointerdown: (e) => { crop.setPointerCapture(e.pointerId); last = e; },
-    onpointermove: (e) => { if (crop.hasPointerCapture(e.pointerId)) { move(e.clientX - last.clientX, e.clientY - last.clientY); last = e; } },
-    onkeydown: (e) => { if (arrows[e.key]) { e.preventDefault(); move(...arrows[e.key]); } },
+    className: 'crop', tabIndex: 0, role: 'group', ariaLabel: 'Ausschnitt, mit den Pfeiltasten verschieben, mit Plus und Minus zoomen',
+    onpointerdown: (e) => { crop.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); },
+    onpointermove: (e) => {
+      const old = pointers.get(e.pointerId);
+      if (!old) return;
+      const before = pointers.size === 2 && spread();
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (before) setZoom((zoom * spread()) / before);
+      else if (pointers.size === 1) move(e.clientX - old.x, e.clientY - old.y);
+    },
+    onlostpointercapture: (e) => pointers.delete(e.pointerId),
+    onwheel: (e) => { e.preventDefault(); setZoom(zoom * Math.exp(-clamp(e.deltaY, -60, 60) * (e.ctrlKey ? 0.01 : 0.003))); },
+    // Safari am Mac meldet das Aufziehen auf dem Trackpad so; am iPhone läuft es über die zwei Finger oben
+    ongesturestart: (e) => { e.preventDefault(); gestureZoom = zoom; },
+    ongesturechange: (e) => { e.preventDefault(); if (!pointers.size) setZoom(gestureZoom * e.scale); },
+    onkeydown: (e) => { if (keys[e.key]) { e.preventDefault(); keys[e.key](); } },
   }, img);
-  const answer = await openDialog(h('h2', {}, 'Ausschnitt'), h('p', { className: 'hint' }, 'Ziehe das Foto, bis der Ausschnitt passt.'), crop,
+  const answer = await openDialog(h('h2', {}, 'Ausschnitt'), h('p', { className: 'hint' }, 'Ziehe das Foto, bis der Ausschnitt passt. Zoomen kannst du mit dem Regler, dem Mausrad oder zwei Fingern.'), crop,
+    h('label', { className: 'zoom' }, 'Zoom', slider),
     h('div', { className: 'actions' }, h('button', { value: 'remove', className: 'quiet danger' }, 'Entfernen'), cancelButton(), h('button', { value: 'ok' }, 'Speichern')));
   if (answer === 'remove') await store.deletePhoto(photo.id);
-  if (answer === 'ok') await store.cropPhoto(photo.id, x, y);
+  if (answer === 'ok') await store.cropPhoto(photo.id, x, y, zoom);
   return Boolean(answer);
 }
 

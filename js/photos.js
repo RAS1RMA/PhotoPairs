@@ -2,7 +2,8 @@
 // Soll die Ablage später woanders sein, wird nur diese Datei ersetzt.
 //
 // Sammlung: { id, name, created, changed }
-// Foto:     { id, collection, blob, hash, x, y, created, changed }   x/y = Ausschnitt in Prozent (50/50 = Mitte)
+// Foto:     { id, collection, blob, hash, x, y, zoom, created, changed }
+//           x/y = Ausschnitt in Prozent (50/50 = Mitte), zoom = 1 (ganzes Foto) bis 3
 // In der Datenbank liegt das Bild als reine Bytes (data: ArrayBuffer), nicht als Blob: Safari verliert Blobs,
 // wenn ein Eintrag geändert und neu gespeichert wird. Nach außen liefert dieses Modul weiterhin blob.
 // Gelöschtes wird vermerkt, damit der Abgleich es nicht wieder zurückholt.
@@ -123,7 +124,7 @@ async function update(store, id, values) {
   changed();
 }
 export const renameCollection = (id, name) => update('collections', id, { name });
-export const cropPhoto = (id, x, y) => update('photos', id, { x, y });
+export const cropPhoto = (id, x, y, zoom = 1) => update('photos', id, { x, y, zoom });
 
 function drop(s, store, id, at = Date.now()) {
   s(store).delete(id);
@@ -236,7 +237,7 @@ export async function addPhotos(collection, files, onProgress = () => {}) {
     }
     const now = Math.max(Date.now(), last + 1); // Reihenfolge der Auswahl behalten
     last = now;
-    await run('readwrite', (s) => ask(s('photos').add({ id: newId(), collection, data, hash, x: 50, y: 50, created: now, changed: now })));
+    await run('readwrite', (s) => ask(s('photos').add({ id: newId(), collection, data, hash, x: 50, y: 50, zoom: 1, created: now, changed: now })));
     known.add(hash);
     result.added++;
   }

@@ -516,5 +516,5 @@ if ('serviceWorker' in navigator) {
 // Während eines Spiels bleibt die Leiste verborgen (app.css), denn Neuladen beendet das Spiel.
 function showUpdate() {
   if (document.querySelector('.update-bar')) return;
-  document.body.append(h('button', { className: 'update-bar', onclick: () => location.reload() }, 'Neue Version verfügbar – tippen zum Aktualisieren'));
+  document.body.append(h('button', { className: 'update-bar', onclick: (e) => { e.target.textContent = 'Wird aktualisiert …'; location.reload(); } }, 'Neue Version verfügbar – tippen zum Aktualisieren'));
 }

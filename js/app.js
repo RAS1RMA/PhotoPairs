@@ -192,6 +192,23 @@ async function homeView(alive) {
         h('div', { className: 'actions center' }, h('button', { onclick: create }, 'Erste Sammlung anlegen'), openBackupButton())));
 }
 
+// Erklärt, warum Fotos nicht übernommen wurden und was man tun kann.
+function unreadableDialog(failed) {
+  const names = (list) => h('p', { className: 'files' }, list.slice(0, 5).map((f) => f.name).join(', ') + (list.length > 5 ? ` und ${list.length - 5} weitere` : ''));
+  const heic = failed.filter((f) => f.heic), other = failed.filter((f) => !f.heic);
+  return openDialog(
+    h('h2', { tabIndex: -1, autofocus: true }, failed.length === 1 ? 'Ein Foto konnte nicht gelesen werden' : `${failed.length} Fotos konnten nicht gelesen werden`),
+    heic.length > 0 && h('div', {}, names(heic),
+      h('p', {}, 'Das ist das iPhone-Format HEIC, das dieser Browser nicht öffnen kann. So klappt es:'),
+      h('ul', {},
+        h('li', {}, 'Füge die Fotos in PhotoPairs am iPhone, am iPad oder in Safari am Mac hinzu. Mit Dropbox-Abgleich erscheinen sie dann auch hier.'),
+        h('li', {}, 'Oder speichere sie in einem Fotoprogramm als JPG und füge diese Dateien hinzu.')),
+      h('p', {}, 'Für neue Fotos kannst du am iPhone in den Kamera-Einstellungen unter „Formate“ die Option „Maximale Kompatibilität“ wählen. Dann entstehen gleich JPGs.')),
+    other.length > 0 && h('div', {}, names(other),
+      h('p', {}, 'Die Datei ist beschädigt, kein Foto oder in einem Format, das dieser Browser nicht kennt. Öffne sie in einem Fotoprogramm, speichere sie als JPG oder PNG und füge sie noch einmal hinzu.')),
+    h('div', { className: 'actions' }, h('button', { value: 'ok' }, 'Verstanden')));
+}
+
 // ---- Sammlung: Fotos und Spielauswahl ----
 async function collectionView(alive, id) {
   const collection = await store.getCollection(id);
@@ -203,18 +220,22 @@ async function collectionView(alive, id) {
   const add = async (files) => {
     files = [...files];
     if (!files.length) return;
+    let failed = [];
     try {
       const r = await store.addPhotos(id, files, (n, all) => toast(`Foto ${n} von ${all} wird geladen …`, true));
       toast([
         `${count(r.added, 'Foto', 'Fotos')} hinzugefügt`,
         r.duplicates && `${r.duplicates} schon vorhanden`,
-        r.failed && `${r.failed} nicht lesbar`,
+        r.failed.length && `${r.failed.length} nicht lesbar`,
       ].filter(Boolean).join(', ') + '.');
+      failed = r.failed;
     } catch (err) {
       console.error(err);
       toast('Speichern nicht möglich. Vermutlich ist der Speicherplatz des Browsers voll.');
     }
-    reload();
+    const here = alive();
+    await reload(); // schließt offene Dialoge, deshalb erst danach den Hinweis zeigen
+    if (here && failed.length) await unreadableDialog(failed);
   };
   const picker = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => add(picker.files) });
 

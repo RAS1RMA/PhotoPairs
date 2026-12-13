@@ -124,3 +124,7 @@ dialog .zoom input { flex: 1; margin: 0; padding: 0; border: 0; background: none
 .update-bar { position: fixed; left: 50%; bottom: calc(1rem + env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 2rem); z-index: 10; box-shadow: 0 4px 18px rgb(5 15 22 / .35); }
 body:has(.update-bar) #toast { bottom: calc(5rem + env(safe-area-inset-bottom)); }
 .playing .update-bar { display: none; }
+.files { font-weight: 600; overflow-wrap: anywhere; }
+dialog h2:focus { outline: none; }
+dialog ul { margin: .5rem 0; padding-left: 1.2rem; list-style: disc; }
+dialog li + li { margin-top: .4rem; }

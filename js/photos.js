@@ -219,10 +219,16 @@ export async function restore(index, images) {
 // Bitte an den Browser, die Daten nicht von sich aus zu löschen.
 const keep = () => navigator.storage?.persist?.().catch(() => {});
 
-// Nimmt Bilddateien auf. Liefert { added, duplicates, failed }; Speicherfehler (z. B. Platz voll) werden geworfen.
+// HEIC/HEIF erkennen: an der Kennung am Dateianfang, sonst an der Endung.
+async function isHeic(file) {
+  const head = await file.slice(4, 12).text().catch(() => '');
+  return /^ftyp(hei|hev|mif1|msf1)/.test(head) || /\.hei[cf]$/i.test(file.name);
+}
+
+// Nimmt Bilddateien auf. Liefert { added, duplicates, failed: [{ name, heic }] }; Speicherfehler (z. B. Platz voll) werden geworfen.
 export async function addPhotos(collection, files, onProgress = () => {}) {
   const known = new Set((await listPhotos(collection)).map((p) => p.hash));
-  const result = { added: 0, duplicates: 0, failed: 0 };
+  const result = { added: 0, duplicates: 0, failed: [] };
   let done = 0, last = 0;
   for (const file of files) {
     onProgress(++done, files.length);
@@ -232,7 +238,7 @@ export async function addPhotos(collection, files, onProgress = () => {}) {
       if (known.has(hash)) { result.duplicates++; continue; }
       data = await (await shrink(file)).arrayBuffer();
     } catch {
-      result.failed++;
+      result.failed.push({ name: file.name, heic: await isHeic(file) });
       continue;
     }
     const now = Math.max(Date.now(), last + 1); // Reihenfolge der Auswahl behalten

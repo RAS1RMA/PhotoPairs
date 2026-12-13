@@ -71,8 +71,9 @@ await test('Fotos: verkleinern, Doppelte und Unlesbare melden, mit Sammlung lös
   const id = await P.addCollection('Prüfung');
   try {
     const red = await picture('red');
-    const r = await P.addPhotos(id, [red, red, new File(['kein Bild'], 'x.jpg', { type: 'image/jpeg' }), await picture('blue', 300, 500)]);
-    eq(r, { added: 2, duplicates: 1, failed: 1 });
+    const r = await P.addPhotos(id, [red, red, new File(['kein Bild'], 'x.jpg', { type: 'image/jpeg' }),
+      new File(['\0\0\0\x18ftypheic\0\0\0\0'], 'ohne Endung'), new File(['kaputt'], 'IMG_1.HEIC'), await picture('blue', 300, 500)]);
+    eq(r, { added: 2, duplicates: 1, failed: [{ name: 'x.jpg', heic: false }, { name: 'ohne Endung', heic: true }, { name: 'IMG_1.HEIC', heic: true }] });
     const photos = await P.listPhotos(id);
     const size = async (p) => { const b = await createImageBitmap(p.blob); return [b.width, b.height]; };
     eq([await size(photos[0]), await size(photos[1])], [[1067, 800], [300, 500]]);

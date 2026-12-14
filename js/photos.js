@@ -4,10 +4,11 @@
 // Sammlung: { id, name, created, changed, pos, posAt }; pos = eigene Reihenfolge, posAt = Zeitpunkt des Anordnens
 // Foto:     { id, collection, blob, hash, x, y, zoom, created, changed }
 //           x/y = Ausschnitt in Prozent (50/50 = Mitte), zoom = 1 (ganzes Foto) bis 3
+//           text = Wort für „Lernen“, textAt = Zeitpunkt der Eingabe
 // In der Datenbank liegt das Bild als reine Bytes (data: ArrayBuffer), nicht als Blob: Safari verliert Blobs,
 // wenn ein Eintrag geändert und neu gespeichert wird. Nach außen liefert dieses Modul weiterhin blob.
 // Gelöschtes wird vermerkt, damit der Abgleich es nicht wieder zurückholt.
-import { newId, cleanPhoto, cleanCollection, mergeIndex } from './merge.js';
+import { newId, cleanText, cleanPhoto, cleanCollection, mergeIndex } from './merge.js';
 
 const SHORT_SIDE = 800; // Pixel der kürzeren Seite in der gespeicherten Kopie
 let dbName = 'photopairs';
@@ -133,6 +134,17 @@ export async function orderCollections(ids) {
     const all = await ask(s('collections').getAll());
     const posAt = Math.max(Date.now(), ...all.map((c) => (c.posAt ?? 0) + 1));
     for (const c of all) if (ids.includes(c.id)) s('collections').put({ ...c, pos: ids.indexOf(c.id), posAt });
+  });
+  changed();
+}
+
+// words: Map Foto-Kennung → Wort ('' = keines)
+export async function setWords(words) {
+  await run('readwrite', async (s) => {
+    for (const [id, word] of words) {
+      const old = await ask(s('photos').get(id));
+      if (old) s('photos').put({ ...old, text: cleanText(word), textAt: Math.max(Date.now(), (old.textAt ?? 0) + 1) });
+    }
   });
   changed();
 }

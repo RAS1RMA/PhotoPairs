@@ -1,10 +1,21 @@
 // Spielregeln, ohne Oberfläche und ohne Zeitgeber.
-// Spielarten: wie oft jedes Foto auf dem Tisch liegt. sizes = wie viele verschiedene Fotos.
+// Spielarten: cards = Karten je Foto, sizes = wie viele verschiedene Fotos.
+// Bei „Lernen“ zeigt eine Karte das Foto und die andere das Wort dazu.
 export const MODES = {
-  2: { one: 'Paar', many: 'Paare', sizes: [6, 10, 15, 21, 32] },
-  3: { one: 'Drilling', many: 'Drillinge', sizes: [4, 6, 10] },
-  4: { one: 'Vierling', many: 'Vierlinge', sizes: [3, 5, 8] },
+  2: { label: 'Paare', one: 'Paar', many: 'Paare', cards: 2, sizes: [6, 10, 15, 21, 32] },
+  3: { label: 'Drillinge', one: 'Drilling', many: 'Drillinge', cards: 3, sizes: [4, 6, 10] },
+  4: { label: 'Vierlinge', one: 'Vierling', many: 'Vierlinge', cards: 4, sizes: [3, 5, 8] },
+  lernen: { label: 'Lernen', one: 'Paar', many: 'Paare', cards: 2, sizes: [6, 10, 15, 21, 32] },
 };
+
+// Fotos, mit denen man lernen kann: mit Wort und jedes Wort nur einmal, sonst wäre unklar, was zusammengehört.
+export function learnable(photos) {
+  const seen = new Set();
+  return photos.filter(({ text }) => {
+    const key = text?.toLocaleLowerCase('de');
+    return key && !seen.has(key) && seen.add(key);
+  });
+}
 
 export function shuffle(list, rng = Math.random) {
   const a = [...list];
@@ -17,7 +28,7 @@ export function shuffle(list, rng = Math.random) {
 
 export function createGame(photoIds, { group = 2, players = 1, rng = Math.random } = {}) {
   return {
-    cards: shuffle(photoIds.flatMap((id) => Array(group).fill(id)), rng).map((photo) => ({ photo, state: 'down', by: null })),
+    cards: shuffle(photoIds.flatMap((photo) => Array.from({ length: group }, (_, side) => ({ photo, side }))), rng).map((c) => ({ ...c, state: 'down', by: null })),
     open: [],
     locked: false,
     group,

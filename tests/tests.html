@@ -75,8 +75,8 @@ await test('Ende und Gleichstand', () => {
   eq([G.isOver(g), G.winners(g)], [true, [0, 1]]);
 });
 await test('Karten passen in die Fläche und sind auf dem iPhone tippbar', () => {
-  for (const [w, h] of [[374, 620], [1200, 700], [800, 260]]) for (const [group, mode] of Object.entries(G.MODES)) for (const s of mode.sizes) {
-    const n = s * group;
+  for (const [w, h] of [[374, 620], [1200, 700], [800, 260]]) for (const mode of Object.values(G.MODES)) for (const s of mode.sizes) {
+    const n = s * mode.cards;
     const { cols, rows, size } = G.bestGrid(n, w, h, 6);
     if (cols * rows < n || cols * size + (cols - 1) * 6 > w || rows * size + (rows - 1) * 6 > h) throw new Error('passt nicht');
     if (size < 44) throw new Error(`${s} ${mode.many} auf ${w}×${h}: nur ${size} Pixel`);
@@ -122,6 +122,21 @@ await test('Eigene Reihenfolge: unabhängig vom Umbenennen, spätere gewinnt, al
   eq([M.mergeIndex(a, b).collections, M.mergeIndex(b, a).collections], [[want], [want]]);
   eq(M.mergeIndex(M.mergeIndex(c, b), a).collections, [{ ...want, pos: 4, posAt: 12 }]);
   eq(Object.keys(M.cleanCollection(C('sammlung1'))), ['id', 'name', 'created', 'changed']);
+});
+await test('Lernen: Foto und Wort sind ein Paar, jedes Wort nur einmal', () => {
+  const g = G.createGame([1, 2, 3], { group: 2 });
+  eq(g.cards.map((c) => `${c.photo}${c.side}`).sort(), ['10', '11', '20', '21', '30', '31']);
+  const [a, b] = [0, 1].map((side) => g.cards.findIndex((c) => c.photo === 2 && c.side === side));
+  eq([G.flip(g, a), G.flip(g, b)], ['first', 'match']);
+  eq(G.learnable([{ id: 1, text: 'Oma' }, { id: 2 }, { id: 3, text: '' }, { id: 4, text: 'oma' }, { id: 5, text: 'Opa' }]).map((p) => p.id), [1, 5]);
+});
+await test('Wörter: unabhängig vom Ausschnitt, Löschen gilt, alte Versionen löschen sie nicht', () => {
+  const S = [C('sammlung1')], at = (p) => idx({ collections: S, photos: [p] }), base = F('fotoaaaa1', 'sammlung1', 'h1');
+  const word = at({ ...base, text: ' Oma  Anna ', textAt: 9 }), crop = at({ ...base, x: 10, changed: 7 }), none = at({ ...base, text: '', textAt: 12 });
+  const m = M.mergeIndex(word, crop);
+  eq([m.photos[0].text, m.photos[0].x], ['Oma Anna', 10]); eq(M.mergeIndex(crop, word), m); eq(M.mergeIndex(m, word), m);
+  eq(M.mergeIndex(none, m).photos[0].text, '');
+  eq('text' in M.cleanPhoto(base), false);
 });
 const drop = (name) => new Promise((ok) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = ok; });
 const on = async (name, fn) => { P.useDatabase(name); return fn(); };
@@ -240,6 +255,17 @@ await test('Dropbox: eigene Reihenfolge kommt an, Neues ans Ende, auch aus einer
   await device('pruef-b'); await device('pruef-a');
   eq(await on('pruef-a', list), await on('pruef-b', list));
   const before = uploads; await device('pruef-b'); await device('pruef-a'); eq(uploads, before);
+});
+await test('Dropbox und Datei: Wörter kommen mit', async () => {
+  await drop('pruef-a'); await drop('pruef-b'); cloud.clear();
+  const texts = async () => (await P.listPhotos((await P.listCollections())[0].id)).map((p) => p.text ?? null);
+  const file = await device('pruef-a', async () => {
+    const id = await P.addCollection('Wörter'); await P.addPhotos(id, [await picture('red'), await picture('green')]);
+    await P.setWords(new Map([[(await P.listPhotos(id))[0].id, 'rot']])); return B.makeFile(id);
+  });
+  await device('pruef-b'); await on('pruef-b', async () => eq(await texts(), ['rot', null]));
+  const before = uploads; await device('pruef-a'); await device('pruef-b'); eq(uploads, before);
+  await drop('pruef-c'); await on('pruef-c', async () => { await B.openFile(file); eq(await texts(), ['rot', null]); });
 });
 window.fetch = realFetch;
 out.textContent += failed ? `\n${failed} fehlgeschlagen` : '\nAlles in Ordnung';

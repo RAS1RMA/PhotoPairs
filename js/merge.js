@@ -1,6 +1,6 @@
 // Verzeichnis aller Sammlungen und Fotos (ohne Bilddaten) und das Zusammenführen zweier Stände.
 // { collections: [{ id, name, created, changed, pos, posAt }], (pos/posAt nur, wenn von Hand angeordnet)
-//   photos: [{ id, collection, hash, x, y, zoom, created, changed }],
+//   photos: [{ id, collection, hash, x, y, zoom, created, changed, text, textAt }], (text/textAt nur, wenn ein Wort eingegeben wurde)
 //   deleted: [[id, Zeitpunkt]] }
 const isId = (v) => typeof v === 'string' && /^[0-9a-z]{8,64}$/.test(v);
 const number = (v, fallback = 0) => (Number.isFinite(v) ? v : fallback);
@@ -15,7 +15,11 @@ export const cleanCollection = (c) => ({
   id: c.id, name: String(c.name ?? '').trim().slice(0, 40) || 'Ohne Namen', created: number(c.created), changed: number(c.changed),
   ...(number(c.posAt) > 0 && { pos: number(c.pos), posAt: c.posAt }),
 });
-export const cleanPhoto = (p) => ({ id: p.id, collection: p.collection, hash: String(p.hash ?? p.id).slice(0, 80), x: percent(p.x), y: percent(p.y), zoom: zoomed(p.zoom), created: number(p.created), changed: number(p.changed) });
+export const cleanText = (v) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+export const cleanPhoto = (p) => ({
+  id: p.id, collection: p.collection, hash: String(p.hash ?? p.id).slice(0, 80), x: percent(p.x), y: percent(p.y), zoom: zoomed(p.zoom), created: number(p.created), changed: number(p.changed),
+  ...(number(p.textAt) > 0 && { text: cleanText(p.text), textAt: p.textAt }),
+});
 
 // Fremde Daten (Dropbox, Sicherungsdatei) auf das erwartete Format bringen.
 export function cleanIndex(raw) {
@@ -25,6 +29,20 @@ export function cleanIndex(raw) {
     collections: raw.collections.filter((c) => isId(c?.id)).map(cleanCollection),
     photos: raw.photos.filter((p) => isId(p?.id) && isId(p.collection)).map(cleanPhoto),
     deleted: (raw.deleted ?? []).filter((d) => isId(d?.[0])).map(([id, at]) => [id, number(at)]),
+  };
+}
+
+// Platz und Wort haben einen eigenen Zeitpunkt. So stören sich z. B. Anordnen und Umbenennen auf zwei Geräten nicht,
+// und ältere Programmversionen, die diese Angaben nicht kennen, löschen sie nicht.
+function splitOff(list, key, at) {
+  const latest = new Map();
+  for (const e of list) {
+    const old = latest.get(e.id);
+    if (e[at] && (!old || e[at] > old[at] || (e[at] === old[at] && e[key] > old[key]))) latest.set(e.id, { [key]: e[key], [at]: e[at] });
+  }
+  return {
+    rest: list.map(({ [key]: _, [at]: __, ...e }) => e),
+    rejoin: (e) => ({ ...e, ...latest.get(e.id) }),
   };
 }
 
@@ -43,16 +61,12 @@ export function mergeIndex(a, b) {
     }
     return [...map.values()].filter((e) => !deleted.has(e.id)).sort(byId);
   };
-  // Der Platz wird getrennt vom Namen abgeglichen: Anordnen und Umbenennen auf zwei Geräten stören sich nicht.
-  const all = [...a.collections, ...b.collections].map(cleanCollection), places = new Map();
-  for (const { id, pos, posAt } of all) {
-    const old = places.get(id);
-    if (posAt && (!old || posAt > old.posAt || (posAt === old.posAt && pos > old.pos))) places.set(id, { pos, posAt });
-  }
-  const collections = newest(all.map(({ pos, posAt, ...c }) => c)).map((c) => ({ ...c, ...places.get(c.id) }));
+  const places = splitOff([...a.collections, ...b.collections].map(cleanCollection), 'pos', 'posAt');
+  const words = splitOff([...a.photos, ...b.photos].map(cleanPhoto), 'text', 'textAt');
+  const collections = newest(places.rest).map(places.rejoin);
   const alive = new Set(collections.map((c) => c.id));
   const seen = new Set();
-  const photos = newest([...a.photos, ...b.photos].map(cleanPhoto)).filter((p) => {
+  const photos = newest(words.rest).map(words.rejoin).filter((p) => {
     // Auf zwei Geräten hinzugefügt: gleiche Karten dürfen nicht doppelt vorkommen.
     const key = `${p.collection} ${p.hash}`;
     if (alive.has(p.collection) && !seen.has(key)) { seen.add(key); return true; }

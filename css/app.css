@@ -85,6 +85,14 @@ legend { padding: 0; font-weight: 600; margin-bottom: .4rem; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
 .photos button { display: block; width: 100%; padding: 0; aspect-ratio: 1; overflow: hidden; background: var(--line); }
+.photos small { display: block; text-align: center; overflow-wrap: anywhere; line-height: 1.25; margin-top: .2rem; }
+.row { flex-wrap: wrap; }
+.row .actions { margin: 0; }
+.words { max-height: 50vh; overflow-y: auto; }
+dialog .words { list-style: none; padding: 3px; margin: .8rem 0 0; }
+.words li { display: flex; align-items: center; gap: .7rem; }
+.words li > span { flex: none; width: 52px; height: 52px; border-radius: 8px; overflow: hidden; isolation: isolate; }
+dialog .words input { margin: 0; min-width: 0; }
 footer { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 2rem; }
 
 dialog { border: 0; border-radius: 16px; padding: 1.3rem; width: min(26rem, calc(100vw - 2rem)); background: var(--panel); color: var(--text); }
@@ -117,6 +125,9 @@ dialog .zoom input { flex: 1; margin: 0; padding: 0; border: 0; background: none
 .inner { display: block; position: relative; width: 100%; height: 100%; transform-style: preserve-3d; transition: transform .38s ease-in-out; }
 .inner > * { position: absolute; inset: 0; border-radius: 10%; overflow: hidden; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .front, .card:not(.down) .inner { transform: rotateY(180deg); }
+.word { display: grid; place-items: center; height: 100%; container-type: size; background: var(--panel); color: var(--text); box-shadow: inset 0 0 0 2px var(--back-line); border-radius: inherit; }
+.word > span { font-size: 16px; font-size: var(--fit, 16px); line-height: 1.2; font-weight: 600; text-align: center; max-width: 94%; overflow-wrap: anywhere; }
+.word > span > span { display: block; }
 .card.found { cursor: default; opacity: .45; transition: opacity .5s .5s; }
 @media (prefers-reduced-motion: reduce) { .inner, .card.found { transition: none; } }
 

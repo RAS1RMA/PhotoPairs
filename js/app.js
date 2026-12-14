@@ -1,4 +1,4 @@
-import { MODES, shuffle, createGame, flip, resolveMiss, isOver, winners, bestGrid } from './game.js';
+import { MODES, learnable, shuffle, createGame, flip, resolveMiss, isOver, winners, bestGrid } from './game.js';
 import { MAX_ZOOM } from './merge.js';
 import * as store from './photos.js';
 import * as backup from './backup.js';
@@ -46,6 +46,21 @@ function photoImg(photo) {
 function showCrop(img, { x, y, zoom = 1 }) {
   img.style.objectPosition = img.style.transformOrigin = `${x}% ${y}%`;
   img.style.transform = zoom > 1 ? `scale(${zoom})` : '';
+}
+
+// Karte mit einem Wort. „ / “ beginnt eine neue Zeile. Die Schrift wird so groß, wie es auf die Karte passt.
+const ruler = document.createElement('canvas').getContext('2d');
+function wordFace(text) {
+  ruler.font = `600 100px ${getComputedStyle(document.body).fontFamily}`;
+  const lines = text.split(' / '), wide = (s) => ruler.measureText(s).width / 100;
+  let size = 40; // in Prozent der Kartenbreite
+  const fits = () => {
+    const room = 80 / size;
+    const rows = lines.reduce((n, l) => n + Math.max(1, Math.ceil((wide(l) / room) * (l.includes(' ') ? 1.15 : 1))), 0);
+    return rows * size * 1.2 <= 88 && text.split(' ').every((w) => wide(w) <= room);
+  };
+  while (size > 7 && !fits()) size--;
+  return h('span', { className: 'word', style: `--fit: ${size}cqw` }, h('span', {}, lines.map((l) => h('span', {}, l))));
 }
 
 // Dialog öffnen; liefert den Wert des gedrückten Knopfs ('' bei Abbruch).
@@ -373,36 +388,46 @@ async function collectionView(alive, id) {
 
   view.replaceChildren(
     h('header', {}, h('a', { href: '#/', className: 'up' }, '‹ Sammlungen'), h('h1', {}, collection.name)),
-    playPanel(id, photos.length),
+    playPanel(id, photos),
     h('section', {},
-      h('div', { className: 'row' }, h('h2', {}, count(photos.length, 'Foto', 'Fotos')), h('button', { onclick: () => picker.click() }, 'Fotos hinzufügen'), picker),
+      h('div', { className: 'row' }, h('h2', {}, count(photos.length, 'Foto', 'Fotos')),
+        h('div', { className: 'actions' },
+          photos.length > 0 && h('button', { className: 'quiet', onclick: async () => { if (await editWords(photos)) reload(); } }, 'Wörter eingeben'),
+          h('button', { onclick: () => picker.click() }, 'Fotos hinzufügen')), picker),
       photos.length
-        ? h('p', { className: 'hint' }, 'Tippe auf ein Foto, um den Ausschnitt zu ändern oder es zu entfernen.')
+        ? h('p', { className: 'hint' }, 'Tippe auf ein Foto, um den Ausschnitt zu ändern oder es zu entfernen. Zum Lernen gibst du zu mindestens 6 Fotos ein Wort ein.')
         : h('p', { className: 'hint' }, 'Wähle mehrere Fotos auf einmal aus oder ziehe sie am Mac in dieses Fenster.'),
       h('ul', { className: 'photos' }, photos.map((p, i) => h('li', {},
-        h('button', { ariaLabel: `Foto ${i + 1} bearbeiten`, onclick: async () => { if (await editPhoto(p)) reload(); } }, photoImg(p)))))),
+        h('button', { ariaLabel: `Foto ${i + 1} bearbeiten`, onclick: async () => { if (await editPhoto(p)) reload(); } }, photoImg(p)), p.text && h('small', {}, p.text))))),
     h('footer', {}, photos.length > 0 && h('button', { className: 'quiet', onclick: () => saveBackup(id) }, 'Als Datei sichern'), h('button', { className: 'quiet', onclick: rename }, 'Umbenennen'), h('button', { className: 'quiet danger', onclick: remove }, 'Sammlung löschen')));
 }
 
-const bestKey = (group, size) => (group === 2 ? size : `${group}x${size}`); // Paare behalten ihre bisherigen Bestwerte
-function playPanel(id, available) {
-  const groups = Object.keys(MODES).map(Number);
-  const playable = groups.filter((g) => MODES[g].sizes[0] <= available);
+const bestKey = (mode, size) => (mode === '2' ? size : `${mode}x${size}`); // Paare behalten ihre bisherigen Bestwerte
+const RULES = {
+  2: '',
+  3: 'Jedes Foto liegt dreimal auf dem Tisch. Du deckst pro Zug drei Karten auf. Sind alle gleich, bleiben sie offen.',
+  4: 'Jedes Foto liegt viermal auf dem Tisch. Du deckst pro Zug vier Karten auf. Sind alle gleich, bleiben sie offen.',
+  lernen: 'Finde zu jedem Foto das passende Wort. Ein Foto und sein Wort sind ein Paar.',
+};
+function playPanel(id, photos) {
+  const available = photos.length, words = learnable(photos).length;
+  const groups = Object.keys(MODES), supply = (g) => (g === 'lernen' ? words : available);
+  const playable = groups.filter((g) => MODES[g].sizes[0] <= supply(g));
   if (!playable.length) {
-    const missing = Math.min(...groups.map((g) => MODES[g].sizes[0])) - available;
+    const missing = Math.min(...groups.map((g) => MODES[g].sizes[0] - supply(g)));
     return h('section', { className: 'panel' }, h('p', {}, `Noch ${count(missing, 'Foto', 'Fotos')}, dann kannst du spielen.`));
   }
-  const last = { group: 2, players: 1, ...read('last', {}) };
+  const last = { group: '2', players: 1, ...read('last', {}) };
   const sizes = { 2: last.pairs, ...last.sizes }; // zuletzt gewählte Anzahl je Spielart
   const choice = (legend, name, options, checked) => h('fieldset', {}, h('legend', {}, legend),
     h('div', { className: 'choices' }, options.map(([value, label, disabled]) => h('label', {},
       h('input', { type: 'radio', name, value, checked: value === checked, disabled: Boolean(disabled) }), h('span', {}, label)))));
   const sizeChoice = (group) => {
-    const all = MODES[group].sizes, possible = all.filter((s) => s <= available), wish = sizes[group] ?? all[0];
-    return choice(MODES[group].many, 'size', all.map((s) => [s, String(s), s > available]), possible.includes(wish) ? wish : possible.at(-1));
+    const all = MODES[group].sizes, possible = all.filter((s) => s <= supply(group)), wish = sizes[group] ?? all[0];
+    return choice(MODES[group].many, 'size', all.map((s) => [s, String(s), s > supply(group)]), possible.includes(wish) ? wish : possible.at(-1));
   };
-  const chosen = () => { const d = new FormData(form); return { group: Number(d.get('group')), size: Number(d.get('size')), players: Number(d.get('players')) }; };
-  const start = playable.includes(last.group) ? last.group : playable[0];
+  const chosen = () => { const d = new FormData(form); return { group: d.get('group'), size: Number(d.get('size')), players: Number(d.get('players')) }; };
+  const start = playable.includes(String(last.group)) ? String(last.group) : playable[0];
   let sizeField = sizeChoice(start);
   const rule = h('p', { className: 'hint rule' });
   const best = h('p', { className: 'hint' });
@@ -424,18 +449,35 @@ function playPanel(id, available) {
       location.hash = `#/spiel/${id}/${size}/${players}/${group}`;
     },
   },
-  choice('Spielart', 'group', groups.map((g) => [g, MODES[g].many, !playable.includes(g)]), start), rule,
+  choice('Spielart', 'group', groups.map((g) => [g, MODES[g].label, !playable.includes(g)]), start), rule,
   sizeField,
   choice('Wer spielt?', 'players', [[1, 'Allein'], [2, 'Zu zweit'], [3, 'Zu dritt'], [4, 'Zu viert']], last.players),
   best, h('button', { className: 'big' }, 'Spielen'));
   function showInfo() {
     const { group, size, players } = chosen();
-    rule.textContent = group === 2 ? '' : `Jedes Foto liegt ${group === 3 ? 'dreimal' : 'viermal'} auf dem Tisch. Du deckst pro Zug ${group === 3 ? 'drei' : 'vier'} Karten auf. Sind alle gleich, bleiben sie offen.`;
+    rule.textContent = RULES[group];
     const b = read('best', {})[bestKey(group, size)];
     best.textContent = players === 1 && b ? `Bestwerte: ${count(b.moves, 'Zug', 'Züge')}, ${clock(b.time)} Minuten` : '';
   }
   showInfo();
   return form;
+}
+
+// Zu jedem Foto das Wort für „Lernen“ eingeben. Liefert true, wenn gespeichert wurde.
+async function editWords(photos) {
+  const fields = photos.map((p, i) => h('input', {
+    type: 'text', value: p.text ?? '', maxLength: 60, autocomplete: 'off', ariaLabel: `Wort zu Foto ${i + 1}`, enterKeyHint: 'next', autofocus: i === Math.max(0, photos.findIndex((q) => !q.text)),
+    onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); (fields[i + 1] ?? save).focus(); } }, // Eingabetaste: nächstes Foto
+  }));
+  const save = h('button', { value: 'ok' }, 'Speichern');
+  const ok = await openDialog(h('h2', {}, 'Wörter zum Lernen'),
+    h('p', { className: 'hint' }, 'Was gehört zum Foto? Zum Beispiel „Oma“ oder „Hund“. Leere Felder werden beim Lernen ausgelassen.'),
+    h('ul', { className: 'words' }, photos.map((p, i) => h('li', {}, h('span', {}, photoImg(p)), fields[i]))),
+    h('div', { className: 'actions' }, cancelButton(), save));
+  if (!ok) return false;
+  const changed = photos.map((p, i) => [p.id, fields[i].value.trim(), p.text ?? '']).filter(([, now, old]) => now !== old);
+  if (changed.length) await store.setWords(new Map(changed));
+  return changed.length > 0;
 }
 
 // Ausschnitt verschieben und zoomen oder Foto entfernen. Liefert true, wenn sich etwas geändert hat.
@@ -492,11 +534,13 @@ async function editPhoto(photo) {
 }
 
 // ---- Spiel ----
-async function gameView(alive, id, size, players, group) {
-  const photos = await store.listPhotos(id);
+async function gameView(alive, id, size, players, mode) {
+  const all = await store.listPhotos(id);
+  const photos = mode === 'lernen' ? learnable(all) : all;
   if (!alive()) return;
-  if (!MODES[group]?.sizes.includes(size) || photos.length < size || !(players >= 1 && players <= 4)) { location.replace(`#/sammlung/${id}`); return; }
+  if (!MODES[mode]?.sizes.includes(size) || photos.length < size || !(players >= 1 && players <= 4)) { location.replace(`#/sammlung/${id}`); return; }
 
+  const { cards: group, one, many } = MODES[mode], isWord = (c) => mode === 'lernen' && c.side === 1;
   const chosen = shuffle(photos).slice(0, size);
   const game = createGame(chosen.map((p) => p.id), { players, group });
   const byId = new Map(chosen.map((p) => [p.id, p]));
@@ -517,7 +561,7 @@ async function gameView(alive, id, size, players, group) {
   const status = h('div', { className: 'status' });
   const board = h('div', { className: 'board' });
   const cards = game.cards.map((c, i) => h('button', { className: 'card', onclick: () => play(i) },
-    h('span', { className: 'inner' }, h('span', { className: 'back' }), h('span', { className: 'front' }, photoImg(byId.get(c.photo))))));
+    h('span', { className: 'inner' }, h('span', { className: 'back' }), h('span', { className: 'front' }, isWord(c) ? wordFace(byId.get(c.photo).text) : photoImg(byId.get(c.photo))))));
   board.append(...cards);
 
   const quit = async () => {
@@ -538,11 +582,11 @@ async function gameView(alive, id, size, players, group) {
   function paint() {
     game.cards.forEach((c, i) => {
       cards[i].className = `card ${c.state}`;
-      const what = c.state === 'down' ? 'verdeckt' : `Foto ${number.get(c.photo)}${c.state === 'found' ? ', gefunden' : ''}`;
+      const what = c.state === 'down' ? 'verdeckt' : `${isWord(c) ? byId.get(c.photo).text : `Foto ${number.get(c.photo)}`}${c.state === 'found' ? ', gefunden' : ''}`;
       cards[i].setAttribute('aria-label', `Karte ${i + 1}, ${what}`);
     });
     if (players > 1) {
-      status.replaceChildren(...game.scores.map((s, p) => h('span', { className: `player p${p}${p === game.current ? ' turn' : ''}`, ariaLabel: `Spieler ${p + 1}: ${count(s, MODES[group].one, MODES[group].many)}${p === game.current ? ', am Zug' : ''}` },
+      status.replaceChildren(...game.scores.map((s, p) => h('span', { className: `player p${p}${p === game.current ? ' turn' : ''}`, ariaLabel: `Spieler ${p + 1}: ${count(s, one, many)}${p === game.current ? ', am Zug' : ''}` },
         h('span', { className: 'name' }, `Spieler ${p + 1}`), h('b', {}, String(s)))));
     }
     tick();
@@ -553,7 +597,7 @@ async function gameView(alive, id, size, players, group) {
     if (result === 'ignored') return;
     if (!running) { running = true; lastTick = performance.now(); }
     paint();
-    if (result === 'miss') missTimer = setTimeout(() => { resolveMiss(game); paint(); }, MISS_MS * group);
+    if (result === 'miss') missTimer = setTimeout(() => { resolveMiss(game); paint(); }, (mode === 'lernen' ? 1000 : MISS_MS) * group);
     if (isOver(game)) { running = false; endTimer = setTimeout(finish, 900); }
   }
 
@@ -561,12 +605,12 @@ async function gameView(alive, id, size, players, group) {
     let title, text;
     if (players === 1) {
       const all = read('best', {});
-      const key = bestKey(group, size), old = all[key];
+      const key = bestKey(mode, size), old = all[key];
       const time = Math.floor(seconds);
       const records = [old && game.moves < old.moves && 'wenigste Züge', old && time < old.time && 'schnellste Zeit'].filter(Boolean);
       all[key] = { moves: Math.min(game.moves, old?.moves ?? Infinity), time: Math.min(time, old?.time ?? Infinity) };
       write('best', all);
-      title = `Alle ${MODES[group].many} gefunden!`;
+      title = `Alle ${many} gefunden!`;
       text = `${count(game.moves, 'Zug', 'Züge')} in ${clock(time)} Minuten.${records.length ? ` Neuer Bestwert: ${records.join(' und ')}.` : ''}`;
     } else {
       const win = winners(game);
@@ -595,7 +639,7 @@ async function route() {
   document.body.classList.toggle('playing', name === 'spiel');
   try {
     if (name === 'sammlung') await collectionView(alive, args[0] ?? '');
-    else if (name === 'spiel') await gameView(alive, args[0] ?? '', Number(args[1]), Number(args[2]), Number(args[3] ?? 2));
+    else if (name === 'spiel') await gameView(alive, args[0] ?? '', Number(args[1]), Number(args[2]), args[3] ?? '2');
     else if (name === 'einstellungen') await settingsView(alive);
     else await homeView(alive);
   } catch (err) {

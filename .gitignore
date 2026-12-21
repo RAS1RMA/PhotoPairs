@@ -2,3 +2,5 @@
 .claude/
 docs/
 *.photopairs
+*Fahrplan.ods
+.~lock.*

@@ -404,10 +404,10 @@ async function collectionView(alive, id) {
 
 const bestKey = (mode, size) => (mode === '2' ? size : `${mode}x${size}`); // Paare behalten ihre bisherigen Bestwerte
 const RULES = {
-  2: '',
-  3: 'Jedes Foto liegt dreimal auf dem Tisch. Du deckst pro Zug drei Karten auf. Sind alle gleich, bleiben sie offen.',
-  4: 'Jedes Foto liegt viermal auf dem Tisch. Du deckst pro Zug vier Karten auf. Sind alle gleich, bleiben sie offen.',
-  lernen: 'Finde zu jedem Foto das passende Wort. Ein Foto und sein Wort sind ein Paar.',
+  2: 'Finde immer zwei gleiche Fotos.',
+  3: 'Finde immer drei gleiche Fotos. Du deckst drei Karten pro Zug auf.',
+  4: 'Finde immer vier gleiche Fotos. Du deckst vier Karten pro Zug auf.',
+  lernen: 'Finde zu jedem Foto das passende Wort.',
 };
 function playPanel(id, photos) {
   const available = photos.length, words = learnable(photos).length;
@@ -422,6 +422,14 @@ function playPanel(id, photos) {
   const choice = (legend, name, options, checked) => h('fieldset', {}, h('legend', {}, legend),
     h('div', { className: 'choices' }, options.map(([value, label, disabled]) => h('label', {},
       h('input', { type: 'radio', name, value, checked: value === checked, disabled: Boolean(disabled) }), h('span', {}, label)))));
+  // Spielarten untereinander, daneben die Regel oder was noch fehlt
+  const modeChoice = (checked) => h('fieldset', {}, h('legend', {}, 'Spielart'),
+    h('div', { className: 'choices modes' }, groups.map((g) => {
+      const missing = MODES[g].sizes[0] - supply(g);
+      return h('label', {},
+        h('input', { type: 'radio', name: 'group', value: g, checked: g === checked, disabled: missing > 0 }), h('span', {}, MODES[g].label),
+        h('small', {}, missing > 0 ? `Noch ${count(missing, 'Foto', 'Fotos')}${g === 'lernen' ? ' mit Wort' : ''} nötig.` : RULES[g]));
+    })));
   const sizeChoice = (group) => {
     const all = MODES[group].sizes, possible = all.filter((s) => s <= supply(group)), wish = sizes[group] ?? all[0];
     return choice(MODES[group].many, 'size', all.map((s) => [s, String(s), s > supply(group)]), possible.includes(wish) ? wish : possible.at(-1));
@@ -429,7 +437,6 @@ function playPanel(id, photos) {
   const chosen = () => { const d = new FormData(form); return { group: d.get('group'), size: Number(d.get('size')), players: Number(d.get('players')) }; };
   const start = playable.includes(String(last.group)) ? String(last.group) : playable[0];
   let sizeField = sizeChoice(start);
-  const rule = h('p', { className: 'hint rule' });
   const best = h('p', { className: 'hint' });
   const form = h('form', {
     className: 'panel',
@@ -449,13 +456,12 @@ function playPanel(id, photos) {
       location.hash = `#/spiel/${id}/${size}/${players}/${group}`;
     },
   },
-  choice('Spielart', 'group', groups.map((g) => [g, MODES[g].label, !playable.includes(g)]), start), rule,
+  modeChoice(start),
   sizeField,
   choice('Wer spielt?', 'players', [[1, 'Allein'], [2, 'Zu zweit'], [3, 'Zu dritt'], [4, 'Zu viert']], last.players),
   best, h('button', { className: 'big' }, 'Spielen'));
   function showInfo() {
     const { group, size, players } = chosen();
-    rule.textContent = RULES[group];
     const b = read('best', {})[bestKey(group, size)];
     best.textContent = players === 1 && b ? `Bestwerte: ${count(b.moves, 'Zug', 'Züge')}, ${clock(b.time)} Minuten` : '';
   }

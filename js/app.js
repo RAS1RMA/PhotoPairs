@@ -422,13 +422,13 @@ function playPanel(id, photos) {
   const choice = (legend, name, options, checked) => h('fieldset', {}, h('legend', {}, legend),
     h('div', { className: 'choices' }, options.map(([value, label, disabled]) => h('label', {},
       h('input', { type: 'radio', name, value, checked: value === checked, disabled: Boolean(disabled) }), h('span', {}, label)))));
-  // Spielarten untereinander, daneben die Regel oder was noch fehlt
+  // Spielarten untereinander: je ein großer Knopf mit Name und Regel (oder was noch fehlt)
   const modeChoice = (checked) => h('fieldset', {}, h('legend', {}, 'Spielart'),
     h('div', { className: 'choices modes' }, groups.map((g) => {
       const missing = MODES[g].sizes[0] - supply(g);
       return h('label', {},
-        h('input', { type: 'radio', name: 'group', value: g, checked: g === checked, disabled: missing > 0 }), h('span', {}, MODES[g].label),
-        h('small', {}, missing > 0 ? `Noch ${count(missing, 'Foto', 'Fotos')}${g === 'lernen' ? ' mit Wort' : ''} nötig.` : RULES[g]));
+        h('input', { type: 'radio', name: 'group', value: g, checked: g === checked, disabled: missing > 0 }), h('span', {}, h('b', {}, MODES[g].label),
+        h('small', {}, missing > 0 ? `Noch ${count(missing, 'Foto', 'Fotos')}${g === 'lernen' ? ' mit Wort' : ''} nötig.` : RULES[g])));
     })));
   const sizeChoice = (group) => {
     const all = MODES[group].sizes, possible = all.filter((s) => s <= supply(group)), wish = sizes[group] ?? all[0];

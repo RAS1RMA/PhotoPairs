@@ -388,14 +388,13 @@ async function collectionView(alive, id) {
 
   view.replaceChildren(
     h('header', {}, h('a', { href: '#/', className: 'up' }, '‹ Sammlungen'), h('h1', {}, collection.name)),
-    playPanel(id, photos),
+    playPanel(id, photos, async () => { if (await editWords(photos)) reload(); }),
     h('section', {},
       h('div', { className: 'row' }, h('h2', {}, count(photos.length, 'Foto', 'Fotos')),
         h('div', { className: 'actions' },
-          photos.length > 0 && h('button', { className: 'quiet', onclick: async () => { if (await editWords(photos)) reload(); } }, 'Wörter eingeben'),
           h('button', { onclick: () => picker.click() }, 'Fotos hinzufügen')), picker),
       photos.length
-        ? h('p', { className: 'hint' }, 'Tippe auf ein Foto, um den Ausschnitt zu ändern oder es zu entfernen. Zum Lernen gibst du zu mindestens 6 Fotos ein Wort ein.')
+        ? h('p', { className: 'hint' }, 'Tippe auf ein Foto, um den Ausschnitt zu ändern oder es zu entfernen.')
         : h('p', { className: 'hint' }, 'Wähle mehrere Fotos auf einmal aus oder ziehe sie am Mac in dieses Fenster.'),
       h('ul', { className: 'photos' }, photos.map((p, i) => h('li', {},
         h('button', { ariaLabel: `Foto ${i + 1} bearbeiten`, onclick: async () => { if (await editPhoto(p)) reload(); } }, photoImg(p)), p.text && h('small', {}, p.text))))),
@@ -409,7 +408,7 @@ const RULES = {
   4: 'Finde immer vier gleiche Fotos. Du deckst vier Karten pro Zug auf.',
   lernen: 'Finde zu jedem Foto das passende Wort.',
 };
-function playPanel(id, photos) {
+function playPanel(id, photos, enterWords) {
   const available = photos.length, words = learnable(photos).length;
   const groups = Object.keys(MODES), supply = (g) => (g === 'lernen' ? words : available);
   const playable = groups.filter((g) => MODES[g].sizes[0] <= supply(g));
@@ -422,13 +421,14 @@ function playPanel(id, photos) {
   const choice = (legend, name, options, checked) => h('fieldset', {}, h('legend', {}, legend),
     h('div', { className: 'choices' }, options.map(([value, label, disabled]) => h('label', {},
       h('input', { type: 'radio', name, value, checked: value === checked, disabled: Boolean(disabled) }), h('span', {}, label)))));
-  // Spielarten untereinander: je ein großer Knopf mit Name und Regel (oder was noch fehlt)
+  // Spielarten untereinander: je ein großer Knopf mit Name und Regel (oder was noch fehlt), bei „Lernen“ dazu der Weg zu den Wörtern
   const modeChoice = (checked) => h('fieldset', {}, h('legend', {}, 'Spielart'),
     h('div', { className: 'choices modes' }, groups.map((g) => {
       const missing = MODES[g].sizes[0] - supply(g);
-      return h('label', {},
+      const label = h('label', {},
         h('input', { type: 'radio', name: 'group', value: g, checked: g === checked, disabled: missing > 0 }), h('span', {}, h('b', {}, MODES[g].label),
         h('small', {}, missing > 0 ? `Noch ${count(missing, 'Foto', 'Fotos')}${g === 'lernen' ? ' mit Wort' : ''} nötig.` : RULES[g])));
+      return g === 'lernen' ? h('div', { className: 'learn' }, label, h('button', { type: 'button', className: 'quiet', onclick: enterWords }, 'Wörter eingeben')) : label;
     })));
   const sizeChoice = (group) => {
     const all = MODES[group].sizes, possible = all.filter((s) => s <= supply(group)), wish = sizes[group] ?? all[0];
